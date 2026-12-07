@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
 	unavailableItems,
 	isUnplayableItemError,
@@ -97,5 +97,33 @@ describe('unavailableItems', () => {
 		expect(survivors).toHaveLength(100);
 		expect(unavailableItems.has('item-599')).toBe(true);
 		expect(unavailableItems.has('item-0')).toBe(false);
+	});
+});
+
+describe('unavailableItems only holds Internet Archive items', () => {
+	// The id of a WebDAV file a user reported: opening its title showed
+	// "no longer available on Internet Archive" and recorded it here.
+	const webdav =
+		'wd:1352517e-dffc-4817-9e8d-1239a511006b:L0xlb25hcmQgQ29oZW4vWW91IHdhbnQgaXQgZGFya2VyLzA5U3RyaW5nUmVwcmlzZS1UcmVhdHkubXAz';
+
+	beforeEach(() => unavailableItems.clear());
+
+	it('never records a WebDAV or FunkWhale track', () => {
+		unavailableItems.mark(webdav);
+		unavailableItems.mark('fw:open.audio:1234');
+		expect(unavailableItems.has(webdav)).toBe(false);
+		expect(unavailableItems.filter([{ identifier: webdav }, { identifier: 'fw:open.audio:1234' }])).toHaveLength(2);
+	});
+
+	it('forgets a WebDAV id recorded by an earlier version', async () => {
+		const stored = JSON.stringify([webdav, 'gone-item']);
+		const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation((key: string) =>
+			key === 'dustic-unavailable-items' ? stored : null
+		);
+		vi.resetModules();
+		const fresh = await import('$lib/stores/unavailable');
+		expect(fresh.unavailableItems.has(webdav)).toBe(false);
+		expect(fresh.unavailableItems.has('gone-item')).toBe(true);
+		getItem.mockRestore();
 	});
 });

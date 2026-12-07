@@ -21,6 +21,9 @@
 	import { base } from '$app/paths';
 	import { browser } from '$app/environment';
 	import { _ } from '$lib/i18n';
+	import { settings } from '$lib/stores/settings';
+	import { isWebDAVTrack } from '$lib/services/webdavLibrary';
+	import { trackPageHref } from '$lib/utils/trackLink';
 
 	let itemId = '';
 	let tracks: Track[] = [];
@@ -58,6 +61,12 @@
 	$: isFW = isFunkwhaleTrack(itemId);
 
 	async function loadItem() {
+		// A WebDAV file has no item page; links made before the player bar
+		// knew that (shares, bookmarks) go to the folder holding it.
+		if (isWebDAVTrack(itemId)) {
+			goto(`${base}${trackPageHref(itemId, settings.getWebDAVLibraries())}`, { replaceState: true });
+			return;
+		}
 		isLoading = true;
 		error = '';
 

@@ -11,6 +11,8 @@
 	import { browser } from '$app/environment';
 	import { shareTrack } from '$lib/utils/share';
 	import { base } from '$app/paths';
+	import { settings } from '$lib/stores/settings';
+	import { trackPageHref } from '$lib/utils/trackLink';
 	import { _ } from '$lib/i18n';
 
 	let audioElement: HTMLAudioElement;
@@ -147,6 +149,9 @@
 
 	$: isFavorite = $player.currentTrack ? library.isFavorite($player.currentTrack.identifier.split('#')[0]) : false;
 	$: $player;
+	$: trackHref = $player.currentTrack
+		? `${base}${trackPageHref($player.currentTrack.identifier, $settings.webdavLibraries ?? [])}`
+		: `${base}/`;
 </script>
 
 <!-- Hidden audio element - MUST always be mounted -->
@@ -184,7 +189,7 @@
 			{#if $player.currentTrack}
 				<!-- Mobile: compact with thumbnail -->
 				<div class="md:hidden flex items-center gap-2 min-w-0 overflow-hidden">
-					<a href="/item/{$player.currentTrack.identifier.split('#')[0]}" class="flex-shrink-0">
+					<a href={trackHref} class="flex-shrink-0">
 						{#if $player.currentTrack.thumbnailUrl}
 							<img
 								src={$player.currentTrack.thumbnailUrl}
@@ -197,13 +202,13 @@
 							</div>
 						{/if}
 					</a>
-					<a href="/item/{$player.currentTrack.identifier.split('#')[0]}" class="min-w-0 overflow-hidden hover:text-primary transition-colors">
+					<a href={trackHref} class="min-w-0 overflow-hidden hover:text-primary transition-colors">
 						<div class="text-xs font-medium truncate">{$player.currentTrack.title}</div>
 					</a>
 				</div>
 				<!-- Desktop: full -->
 				<div class="hidden md:flex items-center gap-3 min-w-0 overflow-hidden max-w-full">
-					<a href="/item/{$player.currentTrack.identifier.split('#')[0]}" class="flex-shrink-0 hover:opacity-80 transition-opacity">
+					<a href={trackHref} class="flex-shrink-0 hover:opacity-80 transition-opacity">
 						{#if $player.currentTrack.thumbnailUrl}
 							<img
 								src={$player.currentTrack.thumbnailUrl}
@@ -217,7 +222,7 @@
 						{/if}
 					</a>
 					<div class="flex-1 min-w-0">
-						<a href="/item/{$player.currentTrack.identifier.split('#')[0]}" class="hover:text-primary transition-colors">
+						<a href={trackHref} class="hover:text-primary transition-colors">
 							<div class="text-base font-medium flex items-center gap-2">
 								<span class="truncate">{$player.currentTrack.title}</span>
 								{#if $player.isPlaying}

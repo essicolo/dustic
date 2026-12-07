@@ -60,6 +60,30 @@ export function isWebDAVTrack(identifier: string): boolean {
 }
 
 /**
+ * Where a WebDAV track lives in the app: the folder page that lists it, as
+ * `{ libraryId, folder }` with `folder` relative to the library root (the
+ * `?p=` of /library/webdav/<libraryId>). Null for any other identifier.
+ *
+ * A WebDAV file has no page of its own; the /item route is Internet
+ * Archive's, and sending a WebDAV id there asks the archive about a file it
+ * has never seen.
+ */
+export function webdavFolderOf(
+	identifier: string,
+	libraries: WebDAVLibrary[]
+): { libraryId: string; folder: string } | null {
+	const decoded = decodeIdentifier(identifier);
+	if (!decoded) return null;
+	const abs = normalizePath(decoded.path);
+	const parent = abs.slice(0, abs.lastIndexOf('/')) || '/';
+	const library = findLibrary(libraries, decoded.libraryId);
+	return {
+		libraryId: decoded.libraryId,
+		folder: library ? toRelativePath(library, parent) : parent
+	};
+}
+
+/**
  * Test the credentials/URL of a library by issuing a PROPFIND Depth: 0.
  */
 export async function testLibrary(library: WebDAVLibrary): Promise<{ ok: boolean; error?: string }> {

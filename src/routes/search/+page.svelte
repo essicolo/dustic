@@ -116,6 +116,8 @@
 	// order: a slow response from an older query must never overwrite
 	// the results of a newer one.
 	let searchSeq = 0;
+	/** What the last search asked for, apart from the page number. */
+	let lastAsked = '';
 	let inFlight: AbortController | null = null;
 
 	async function handleSearch() {
@@ -123,6 +125,11 @@
 		// this, Enter mid-debounce fires the same search twice.
 		debouncedSearch.cancel();
 		const seq = ++searchSeq;
+		// A different question starts at its first page. Carrying page 3 into an
+		// artist search with 14 results showed an error instead of the artist.
+		const asked = JSON.stringify([searchQuery.trim(), searchCreator, selectedContentType, selectedTag, sortBy]);
+		if (asked !== lastAsked) currentPage = 1;
+		lastAsked = asked;
 		// Stop paying for the answer to a query nobody is waiting for.
 		inFlight?.abort();
 		inFlight = new AbortController();

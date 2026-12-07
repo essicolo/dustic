@@ -23,6 +23,7 @@ import type { IAMetadataResponse } from '$lib/schemas/archive';
 import { requestDeduplicator } from '$lib/utils/requestDeduplication';
 import { devLog } from '$lib/utils/logger';
 import { remember } from '../searchIndex';
+import { rankablePhrase, searchRanked } from './ranked';
 import {
 	cleanSearchInput,
 	docToTrack,
@@ -141,25 +142,7 @@ async function searchByIdentifier(
 			return null;
 		}
 
-		const items: Track[] = data.response.docs.map((doc) => ({
-			identifier: doc.identifier,
-			filename: '',
-			title: Array.isArray(doc.title) ? doc.title[0] : (doc.title || 'Untitled'),
-			artist: Array.isArray(doc.creator)
-				? doc.creator[0]
-				: doc.creator || 'Unknown Artist',
-			date: doc.date,
-			collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-			genre: Array.isArray(doc.subject)
-				? doc.subject
-				: doc.subject
-					? [doc.subject]
-					: undefined,
-			format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-			streamUrl: '',
-			thumbnailUrl: getThumbnailUrl(doc.identifier),
-			metadata: doc
-		}));
+		const items: Track[] = data.response.docs.map(docToTrack);
 
 		devLog(`[IA] Identifier field search found ${items.length} result(s)`);
 		return { items, total: data.response.numFound, page: 1, pageSize: 10 };
@@ -208,19 +191,7 @@ export async function fetchItemsByIdentifiers(identifiers: string[]): Promise<Ma
 			);
 
 			for (const doc of data.response.docs) {
-				found.set(doc.identifier, {
-					identifier: doc.identifier,
-					filename: '',
-					title: Array.isArray(doc.title) ? doc.title[0] : doc.title || 'Untitled',
-					artist: Array.isArray(doc.creator) ? doc.creator[0] : doc.creator || 'Unknown Artist',
-					date: doc.date,
-					collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-					genre: Array.isArray(doc.subject) ? doc.subject : doc.subject ? [doc.subject] : undefined,
-					format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-					streamUrl: '',
-					thumbnailUrl: getThumbnailUrl(doc.identifier),
-					metadata: doc
-				});
+				found.set(doc.identifier, docToTrack(doc));
 			}
 		})
 	);
@@ -308,7 +279,8 @@ async function findByIdentifier(
  */
 export async function smartSearch(
 	params: SearchParams,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	onProgress?: (items: Track[]) => void
 ): Promise<SearchResult> {
 	signal?.throwIfAborted();
 	const cleaned = cleanSearchInput(params.query);
@@ -318,7 +290,13 @@ export async function smartSearch(
 	const textController = new AbortController();
 	const cancelText = () => textController.abort(signal?.reason);
 	signal?.addEventListener('abort', cancelText, { once: true });
-	const textSearch = search({ ...params, query: cleaned }, textController.signal);
+	// Rows are held back while a lookup might still replace them.
+	let lookupMissed = false;
+	let early: Track[] | null = null;
+	const textSearch = search({ ...params, query: cleaned }, textController.signal, (items) => {
+		early = items;
+		if (lookupMissed) onProgress?.(items);
+	});
 	textSearch.catch(() => {}); // observed below, if it is still wanted
 
 	// Strategies 1-3: the input names a particular item.
@@ -328,6 +306,8 @@ export async function smartSearch(
 		return named;
 	}
 
+	lookupMissed = true;
+	if (early) onProgress?.(early);
 	const textResult = await textSearch;
 	if (textResult.items.length > 0) {
 		return textResult;
@@ -388,7 +368,7 @@ async function searchWithoutFormatFilter(
 
 	// Add creator filter for artist searches (exact match)
 	if (params.creator) {
-		q += ` AND creator:"${params.creator.replace(/"/g, '\\"')}"`;
+		q += ` AND creator:"${params.creator}"`;
 	}
 
 	// Only add mediatype filter, no format restrictions
@@ -433,25 +413,7 @@ async function searchWithoutFormatFilter(
 			3 * 60 * 1000
 		);
 
-		const items: Track[] = data.response.docs.map((doc) => ({
-			identifier: doc.identifier,
-			filename: '',
-			title: Array.isArray(doc.title) ? doc.title[0] : (doc.title || 'Untitled'),
-			artist: Array.isArray(doc.creator)
-				? doc.creator[0]
-				: doc.creator || 'Unknown Artist',
-			date: doc.date,
-			collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-			genre: Array.isArray(doc.subject)
-				? doc.subject
-				: doc.subject
-					? [doc.subject]
-					: undefined,
-			format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-			streamUrl: '',
-			thumbnailUrl: getThumbnailUrl(doc.identifier),
-			metadata: doc
-		}));
+		const items: Track[] = data.response.docs.map(docToTrack);
 
 		devLog(`[IA Search NoFilter] Found ${items.length} results`);
 		return { items, total: data.response.numFound, page, pageSize };
@@ -490,25 +452,7 @@ async function searchByCreatorAndDate(
 			return null;
 		}
 
-		const items: Track[] = data.response.docs.map((doc) => ({
-			identifier: doc.identifier,
-			filename: '',
-			title: Array.isArray(doc.title) ? doc.title[0] : (doc.title || 'Untitled'),
-			artist: Array.isArray(doc.creator)
-				? doc.creator[0]
-				: doc.creator || 'Unknown Artist',
-			date: doc.date,
-			collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-			genre: Array.isArray(doc.subject)
-				? doc.subject
-				: doc.subject
-					? [doc.subject]
-					: undefined,
-			format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-			streamUrl: '',
-			thumbnailUrl: getThumbnailUrl(doc.identifier),
-			metadata: doc
-		}));
+		const items: Track[] = data.response.docs.map(docToTrack);
 
 		devLog(`[IA] Creator+date search found ${items.length} result(s)`);
 		return { items, total: data.response.numFound, page: 1, pageSize: 10 };
@@ -531,7 +475,7 @@ function buildSearchFilters(params: SearchParams): string {
 
 	// Creator filter for artist searches (exact match)
 	if (params.creator) {
-		filters += ` AND creator:"${params.creator.replace(/"/g, '\\"')}"`;
+		filters += ` AND creator:"${params.creator}"`;
 	}
 
 	// Genre browsing. Always paired with the collection scope below: on its
@@ -563,13 +507,9 @@ function buildSearchFilters(params: SearchParams): string {
 	return filters;
 }
 
-/** Podcasts, radio and read-aloud books mention names far more than they are them. */
-const isSpokenWord = (track: Track) =>
-	track.collection.some((c) => /podcast|radio|librivox/i.test(c));
-
 /**
- * High-precision passes, whose hits go ahead of the broad results: recordings
- * *by* the query first, then recordings *titled* with it.
+ * High-precision pass: items whose *title or creator* contains the query as a
+ * phrase.
  *
  * advancedsearch ignores boost operators. Verified against the live API:
  * `(title:(explosions in the sky)^4 OR creator:(...)^3 OR (...))` returns the
@@ -578,52 +518,82 @@ const isSpokenWord = (track: Track) =>
  * any programme that says those words somewhere competes with the band. The
  * `^` weights in buildRelevanceQuery therefore do nothing for ordering.
  *
- * Phrase queries on the fields that identify a recording do work, so the
- * ranking the API will not do is done here. Creator and title are asked for
- * separately: combined, an artist's own records came out below podcasts that
- * merely name the artist in an episode title.
+ * A phrase query on the two fields that actually identify a recording does
+ * work: `title:"explosions in the sky"` returns 17 items, all of them the
+ * band. So the ranking the API will not do is done here instead, by running
+ * the precise query alongside the broad one and putting its hits first.
  */
-async function searchExactMatches(params: SearchParams, signal?: AbortSignal): Promise<Track[]> {
+async function searchExactMatches(
+	params: SearchParams,
+	signal?: AbortSignal,
+	limit = 12
+): Promise<Track[]> {
 	const phrase = params.query.trim();
 	if (!phrase || !isPlainTextQuery(phrase)) return [];
 
-	const pass = async (field: 'creator' | 'title', rows: number): Promise<Track[]> => {
-		const urlParams = new URLSearchParams({
-			q: `${field}:"${phrase}"${buildSearchFilters(params)}`,
-			fl: SEARCH_FIELDS.join(','),
-			rows: String(rows),
-			page: '1',
-			output: 'json'
-		});
-		// Among equals, what people actually listen to.
-		urlParams.set('sort[]', 'downloads desc');
-		const url = `${IA_SEARCH_URL}?${urlParams.toString()}`;
+	const q = `(title:"${phrase}" OR creator:"${phrase}")${buildSearchFilters(params)}`;
+	const urlParams = new URLSearchParams({
+		q,
+		fl: SEARCH_FIELDS.join(','),
+		rows: String(limit),
+		page: '1',
+		output: 'json'
+	});
+	const url = `${IA_SEARCH_URL}?${urlParams.toString()}`;
 
-		try {
-			const data = await withCache(
-				`search:exact:${url}`,
-				async () => {
-					const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
-					return IASearchResponseSchema.parse(await response.json());
-				},
-				3 * 60 * 1000
-			);
-			return data.response.docs.map(docToTrack);
-		} catch (error) {
-			// Never let a precision pass break the search; the broad results
-			// are still perfectly usable on their own.
-			console.warn('[IA Search] Exact-match pass failed:', error);
-			return [];
-		}
-	};
-
-	const [byCreator, byTitle] = await Promise.all([pass('creator', 25), pass('title', 25)]);
-	byTitle.sort((a, b) => Number(isSpokenWord(a)) - Number(isSpokenWord(b)));
-	const seen = new Set(byCreator.map((t) => t.identifier));
-	return [...byCreator, ...byTitle.filter((t) => !seen.has(t.identifier))];
+	try {
+		const data = await withCache(
+			`search:exact:${url}`,
+			async () => {
+				const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
+				return IASearchResponseSchema.parse(await response.json());
+			},
+			3 * 60 * 1000
+		);
+		return data.response.docs.map(docToTrack);
+	} catch (error) {
+		// Never let the precision pass break the search; the broad results
+		// are still perfectly usable on their own.
+		console.warn('[IA Search] Exact-match pass failed:', error);
+		return [];
+	}
 }
 
-export async function search(params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {
+/** Say what went wrong in words a listener can act on. */
+function describeSearchError(error: any): Error {
+	if (error.status === 429) {
+		return new Error('Too many requests. Please wait a moment and try again.');
+	} else if (error.status === 503 || error.status === 504) {
+		return new Error('Internet Archive is experiencing high load. Please try again in a moment.');
+	} else if (error.status >= 500) {
+		return new Error('Internet Archive is experiencing issues. Please try again later.');
+	} else if (error.message?.includes('fetch') || error.message?.includes('network')) {
+		return new Error('Network error. Please check your internet connection.');
+	} else if (error.message?.includes('timeout')) {
+		return new Error('Request timed out. Internet Archive may be slow. Please try again.');
+	}
+	return new Error('Failed to search Internet Archive. The service may be temporarily unavailable.');
+}
+
+export async function search(
+	params: SearchParams,
+	signal?: AbortSignal,
+	onProgress?: (items: Track[]) => void
+): Promise<SearchResult> {
+	// An explicit date or popularity sort asks for that order instead.
+	if (params.ranked && (params.sort ?? 'relevance') === 'relevance') {
+		const phrase = rankablePhrase(params.query ?? '');
+		if (phrase) {
+			try {
+				return await searchRanked(params, phrase, buildSearchFilters(params), signal, onProgress);
+			} catch (error) {
+				if (signal?.aborted) throw signal.reason;
+				console.error('Search error:', error);
+				throw describeSearchError(error);
+			}
+		}
+	}
+
 	const {
 		query,
 		sort = 'relevance',
@@ -652,9 +622,9 @@ export async function search(params: SearchParams, signal?: AbortSignal): Promis
 		urlParams.set('sort[]', 'date desc');
 	} else if (sort === 'downloads') {
 		urlParams.set('sort[]', 'downloads desc');
-	} else if (params.creator || (params.subject && !query?.trim())) {
-		// An artist's page, or browsing a genre with no search terms: there is
-		// no relevance to rank by, so the archive returns an arbitrary slice of tens of
+	} else if (params.subject && !query?.trim()) {
+		// Browsing a genre with no search terms: there is no relevance to
+		// rank by, so the archive returns an arbitrary slice of tens of
 		// thousands of items. Popularity is the only signal available, and
 		// it is what makes the genre pages show records people listen to.
 		urlParams.set('sort[]', 'downloads desc');
@@ -670,8 +640,7 @@ export async function search(params: SearchParams, signal?: AbortSignal): Promis
 	// ranking: on later pages its handful of hits have already been shown,
 	// and under an explicit date/downloads sort the user has asked for a
 	// different order than "best match".
-	const wantsExactPass =
-		page === 1 && sort === 'relevance' && !params.creator && !!query?.trim();
+	const wantsExactPass = page === 1 && sort === 'relevance' && !!query?.trim();
 	const exactPromise = wantsExactPass ? searchExactMatches(params, signal) : Promise.resolve([]);
 
 	try {
@@ -709,20 +678,7 @@ export async function search(params: SearchParams, signal?: AbortSignal): Promis
 		if (signal?.aborted) throw signal.reason;
 		console.error('Search error:', error);
 
-		// Provide specific error messages
-		if (error.status === 429) {
-			throw new Error('Too many requests. Please wait a moment and try again.');
-		} else if (error.status === 503 || error.status === 504) {
-			throw new Error('Internet Archive is experiencing high load. Please try again in a moment.');
-		} else if (error.status >= 500) {
-			throw new Error('Internet Archive is experiencing issues. Please try again later.');
-		} else if (error.message?.includes('fetch') || error.message?.includes('network')) {
-			throw new Error('Network error. Please check your internet connection.');
-		} else if (error.message?.includes('timeout')) {
-			throw new Error('Request timed out. Internet Archive may be slow. Please try again.');
-		}
-
-		throw new Error('Failed to search Internet Archive. The service may be temporarily unavailable.');
+		throw describeSearchError(error);
 	}
 }
 

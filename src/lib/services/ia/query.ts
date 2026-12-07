@@ -93,6 +93,17 @@ export function cleanSearchInput(input: string): string {
 		cleaned = cleaned.replace(/"/, '');
 	}
 
+	// The archive's engine fails outright on a word that begins or ends with an
+	// apostrophe (Guns n' Roses, rock 'n' roll) and reads "/" as the start of a
+	// pattern (AC/DC). Neither changes which words are meant.
+	cleaned = cleaned
+		.replace(/\//g, ' ')
+		.split(/("[^"]*")/)
+		.map((part, i) => (i % 2 ? part : part.replace(/(^|\s)['’]+|['’]+(?=\s|$)/g, '$1')))
+		.join('')
+		.replace(/\s+/g, ' ')
+		.trim();
+
 	// Escape Lucene special characters outside of quoted strings
 	// e.g. Godspeed You! Black Emperor — the ! is Lucene NOT
 	// Inside quotes, ! is already treated as literal by Lucene
@@ -159,7 +170,7 @@ export function docToTrack(doc: Record<string, any>): Track {
 		filename: '', // populated when fetching full metadata
 		title: first(doc.title) || 'Untitled',
 		artist: first(doc.creator) || 'Unknown Artist',
-		date: doc.date,
+		date: first(doc.date),
 		collection: asArray(doc.collection),
 		genre: asArray(doc.subject).length ? asArray(doc.subject) : undefined,
 		format: first(doc.format) || 'mp3',
@@ -184,6 +195,8 @@ export function looksLikeIdentifier(input: string): boolean {
 	// Hyphenated natural-language terms (e.g. "post-rock", "hip-hop") are NOT identifiers.
 	// Real identifiers typically contain digits or use dots/underscores (e.g. "gd1977-05-08.sbd")
 	if (/^[a-zA-Z]+(-[a-zA-Z]+)+$/.test(input)) return false;
+	// Dotted initials ("E.S.T.", "R.E.M.") are a name, not an identifier.
+	if (/^([a-zA-Z]\.)+[a-zA-Z]?$/.test(input)) return false;
 	// Require either a separator character (hyphen, dot, underscore) or length > 12
 	// to avoid treating simple words like "jazz" as identifiers
 	return /[._-]/.test(input) || input.length > 12;

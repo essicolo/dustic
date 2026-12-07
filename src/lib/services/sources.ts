@@ -125,7 +125,20 @@ export async function unifiedSearch(
 	}
 
 	// Search enabled sources in parallel
-	const iaPromise = enableIA ? iaSearch(enriched, options.signal) : null;
+	const iaPromise = enableIA
+		? iaSearch(enriched, options.signal, (found) => {
+				const items = unique(unavailableItems.filter(found));
+				// The total is not known yet.
+				if (items.length === 0) return;
+				options.onPartial?.({
+					items,
+					total: 0,
+					page: params.page || 1,
+					pageSize: params.pageSize || 50,
+					pageCount: 0
+				});
+			})
+		: null;
 	const fwPromise = enableFW ? fwSearch(fwParams, options.signal) : null;
 
 	// Hand the archive's results to the caller the moment they land, rather
@@ -180,19 +193,12 @@ export async function unifiedSearch(
 	const iaItems = iaSettled?.status === 'fulfilled' ? iaSettled.value.items : [];
 	const iaTotal = iaSettled?.status === 'fulfilled' ? iaSettled.value.total : 0;
 
-	let fwItems = fwSettled?.status === 'fulfilled' ? fwSettled.value.items : [];
-	let fwTotal = fwSettled?.status === 'fulfilled' ? fwSettled.value.total : 0;
-	// FunkWhale has no artist filter, only a text search. On an artist's page,
-	// drop what merely mentions the name.
-	const creator = params.creator;
-	if (creator) {
-		fwItems = fwItems.filter((t) => matchScore(creator, t.artist) > 0);
-		fwTotal = fwItems.length;
-	}
+	const fwItems = fwSettled?.status === 'fulfilled' ? fwSettled.value.items : [];
+	const fwTotal = fwSettled?.status === 'fulfilled' ? fwSettled.value.total : 0;
 	// FunkWhale reports its own page count, because with several instances
 	// the sum of their totals over-counts: every page queries all of them.
 	const fwPages =
-		fwSettled?.status === 'fulfilled' && (!creator || fwItems.length > 0)
+		fwSettled?.status === 'fulfilled'
 			? (fwSettled.value.pageCount ?? Math.ceil(fwTotal / (params.pageSize || 50)))
 			: 0;
 
@@ -204,33 +210,34 @@ export async function unifiedSearch(
 		error = reason instanceof Error ? reason.message : String(reason);
 	}
 
-	// FunkWhale answers in upload order, so for typed searches only hits whose
-	// names match earn a place among the archive's results; the rest follow.
-	// Browsing sends a type or genre as the query, which names rarely contain.
-	const words = params.query?.trim().toLowerCase() ?? '';
-	const typeName = CONTENT_TYPES.find((t) => t.id === params.contentType)?.name.toLowerCase();
-	const typed = !!words && words !== typeName && words !== params.tag?.toLowerCase();
-	const matches = (t: Track) =>
-		!typed || matchScore(words, t.title, `${t.artist} ${t.album ?? ''}`) > 0;
-	// Recordings by the artist typed come before anything that names them.
-	const byArtist = (t: Track) => typed && matchScore(words, t.artist) > 0;
-	const own = [...iaItems.filter(byArtist), ...fwItems.filter(byArtist)];
-	const otherIa = iaItems.filter((t) => !byArtist(t));
-	const otherFw = fwItems.filter((t) => !byArtist(t));
-	const relevant = otherFw.filter(matches);
-
-	// Interleave: a few IA results, then a FW one, so both sources are visible.
-	const merged: typeof iaItems = [...own];
-	let ia = 0, fw = 0;
-	while (ia < otherIa.length || fw < relevant.length) {
-		for (let i = 0; i < 3 && ia < otherIa.length; i++) {
-			merged.push(otherIa[ia++]);
-		}
-		if (fw < relevant.length) {
-			merged.push(relevant[fw++]);
+	let merged: typeof iaItems = [];
+	const words = params.query?.trim() ?? '';
+	if (params.ranked && words) {
+		// The archive's order is the ranking (see ia/ranked.ts), and FunkWhale's
+		// answers cannot be compared with it. Recordings by the artist typed go
+		// first; its other hits, matching names before the rest, go after.
+		const byArtist = (t: Track) => matchScore(words, t.artist) > 0;
+		const named = (t: Track) => matchScore(words, t.title, t.artist) > 0;
+		const others = fwItems.filter((t) => !byArtist(t));
+		merged = [
+			...iaItems.filter(byArtist),
+			...fwItems.filter(byArtist),
+			...iaItems.filter((t) => !byArtist(t)),
+			...others.filter(named),
+			...others.filter((t) => !named(t))
+		];
+	} else {
+		// Browsing: a few IA results, then a FW one, so both sources are visible.
+		let ia = 0, fw = 0;
+		while (ia < iaItems.length || fw < fwItems.length) {
+			for (let i = 0; i < 3 && ia < iaItems.length; i++) {
+				merged.push(iaItems[ia++]);
+			}
+			if (fw < fwItems.length) {
+				merged.push(fwItems[fw++]);
+			}
 		}
 	}
-	merged.push(...otherFw.filter((t) => !matches(t)));
 
 	// Drop rows the archive has already told us it no longer serves. Its
 	// search index outlives removed items, so a dead item keeps returning a

@@ -23,8 +23,10 @@ describe('FunkWhale placement', () => {
 	const ids = async (params: Parameters<typeof unifiedSearch>[0]) =>
 		(await unifiedSearch(params)).items.map((t) => t.identifier);
 
-	it('puts only matching hits among the archive results', async () => {
-		expect(await ids({ query: 'mono' })).toEqual(['ia1', 'ia2', 'ia3', 'fw-mono', 'ia4', 'fw-other']);
+	it('follows the archive results in a typed search, matching names first', async () => {
+		expect(await ids({ query: 'mono', ranked: true })).toEqual([
+			'ia1', 'ia2', 'ia3', 'ia4', 'fw-mono', 'fw-other'
+		]);
 	});
 
 	it('leaves browsing as it was', async () => {
@@ -42,15 +44,7 @@ describe('artists', () => {
 		fwSearch.mockResolvedValue(
 			result([by('fw-about', 'Lex Fridman', 'on Leonard Cohen'), by('fw-own', 'Leonard Cohen')])
 		);
-		const items = (await unifiedSearch({ query: 'leonard cohen' })).items.map((t) => t.identifier);
+		const items = (await unifiedSearch({ query: 'leonard cohen', ranked: true })).items.map((t) => t.identifier);
 		expect(items).toEqual(['ia-own', 'fw-own', 'ia-about', 'fw-about']);
-	});
-
-	it('have a page holding only their own recordings', async () => {
-		iaSearch.mockResolvedValue(result([by('ia-own', 'Leonard Cohen')]));
-		fwSearch.mockResolvedValue(result([by('fw-about', 'Lex Fridman', 'on Leonard Cohen')]));
-		const found = await unifiedSearch({ query: 'Leonard Cohen', creator: 'Leonard Cohen' });
-		expect(found.items.map((t) => t.identifier)).toEqual(['ia-own']);
-		expect(found.total).toBe(1);
 	});
 });

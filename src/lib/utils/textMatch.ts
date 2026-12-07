@@ -1,6 +1,6 @@
 // Accent- and punctuation-insensitive matching of a query against names.
 
-function words(text: string): string[] {
+export function words(text: string): string[] {
 	return text
 		.normalize('NFD')
 		.replace(/\p{M}/gu, '')

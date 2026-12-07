@@ -121,6 +121,8 @@ export interface UserProfile {
 }
 
 export interface SearchParams {
+	/** A search the user typed: order by where the words appear (see ia/ranked.ts). */
+	ranked?: boolean;
 	query: string;
 	collection?: string[];
 	/** IA collections to exclude; used where a whitelist would be too narrow. */

@@ -20,17 +20,21 @@ export const IAMetadataResponseSchema = z.object({
 	files: z.array(IAFileSchema)
 });
 
+// Uploaders can repeat any field, and one odd record must not discard the whole
+// result set: a field of an unexpected shape is dropped.
+const text = z.union([z.string(), z.array(z.string())]).optional().catch(undefined);
+
 export const IASearchResponseSchema = z.object({
 	response: z.object({
 		docs: z.array(z.object({
 			identifier: z.string(),
-			title: z.union([z.string(), z.array(z.string())]).optional(),
-			creator: z.union([z.string(), z.array(z.string())]).optional(),
-			date: z.string().optional(),
-			subject: z.union([z.string(), z.array(z.string())]).optional(),
-			format: z.union([z.string(), z.array(z.string())]).optional(),
-			collection: z.union([z.string(), z.array(z.string())]).optional(),
-			downloads: z.number().optional()
+			title: text,
+			creator: text,
+			date: text,
+			subject: text,
+			format: text,
+			collection: text,
+			downloads: z.number().optional().catch(undefined)
 		}).passthrough()),
 		numFound: z.number(),
 		start: z.number()

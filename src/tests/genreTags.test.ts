@@ -83,9 +83,7 @@ describe('genre tags', () => {
 		const { search } = await import('$lib/services/internetArchive');
 		await search({ query: 'nick drake', subject: 'folk', collection: ['audio_music'] });
 
-		// The broad query; the precision passes ahead of it sort by popularity.
-		const broad = urlsFrom(fetchMock).find((u) => u.searchParams.get('q')?.includes('^4'));
-		expect(broad?.searchParams.get('sort[]')).toBeNull();
+		expect(urlsFrom(fetchMock)[0].searchParams.get('sort[]')).toBeNull();
 	});
 
 	it('maps the UI tag onto the subject filter for the archive only', async () => {

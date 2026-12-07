@@ -88,9 +88,18 @@
 		}
 	});
 
-	$: if (browser && initialized && !userIsEditing) {
-		const q = $page.url.searchParams.get('q');
-		const artist = $page.url.searchParams.get('artist');
+	// Follow the URL when it changes, not whenever the box loses focus: until a
+	// search answers, the URL still holds the previous query and would be
+	// copied back over what was just typed.
+	let followedQuery = browser ? window.location.search : '';
+	$: if (browser && initialized) followUrl($page.url);
+
+	function followUrl(url: URL) {
+		if (url.search === followedQuery) return;
+		followedQuery = url.search;
+		if (userIsEditing) return;
+		const q = url.searchParams.get('q');
+		const artist = url.searchParams.get('artist');
 		if (artist && artist !== searchCreator) {
 			searchCreator = artist;
 			searchQuery = artist;

@@ -7,6 +7,7 @@
 // audio element a blob URL — the same path used by the offline download
 // pipeline, so credentials never leak into `<audio src>` or the URL bar.
 
+import { remember } from './searchIndex';
 import type { Track, WebDAVLibrary } from '$lib/types';
 import { browser } from '$app/environment';
 import { decryptValue } from './crypto';
@@ -122,7 +123,10 @@ export async function listFolder(
 	}
 
 	const xml = await response.text();
-	return parsePropfind(xml, absolutePath, libraryUrlPathname(library));
+	const entries = parsePropfind(xml, absolutePath, libraryUrlPathname(library));
+	// Files seen while browsing or syncing become searchable.
+	void remember(entries.filter((e) => e.type === 'file').map((e) => buildTrack(library, e)));
+	return entries;
 }
 
 /** Pathname portion of the library URL (e.g. `/dav/Koofr`), without trailing slash. */

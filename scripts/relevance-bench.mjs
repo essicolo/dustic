@@ -1,7 +1,8 @@
 // Relevance benchmark for search ranking.
 //
-// Usage:  npm run build && npm run preview
+// Usage:  npm run dev   (or build + preview, with BENCH_URL=http://localhost:4173)
 //         node scripts/relevance-bench.mjs
+// CHROMIUM_PATH overrides the browser Playwright would launch.
 //
 // Ranking changes against the Internet Archive cannot be reasoned about from
 // the API docs — advancedsearch silently ignores `^` boost operators, so the
@@ -18,9 +19,9 @@
 //   p@10         how many of the top 10 rows are relevant
 // Lower firstRank is better; higher p@10 is better.
 
-import { chromium } from '/home/essi/Documents/git/dustic/node_modules/@playwright/test/index.mjs';
+import { chromium } from '@playwright/test';
 
-const B = 'http://localhost:4173';
+const B = process.env.BENCH_URL || 'http://localhost:5173';
 
 // Each target is an artist/work known to be on the archive. The predicate is
 // deliberately loose (artist OR distinctive work title) because several
@@ -38,9 +39,7 @@ export const QUERIES = [
   { q: 'bartok concerto for orchestra', re: /bart[oó]k|concerto for orchestra/i },
 ];
 
-const browser = await chromium.launch({
-  executablePath: '/home/essi/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome'
-});
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const c = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
 await c.addInitScript(() => localStorage.setItem('dustic-theme-picker-seen', '1'));
 const p = await c.newPage();
@@ -49,15 +48,17 @@ const rows = [];
 for (const { q, re } of QUERIES) {
   await p.goto(`${B}/search?q=${encodeURIComponent(q)}`, { waitUntil: 'domcontentloaded' });
   await p.waitForSelector('body[data-hydrated="1"]');
-  await p.locator('.card').first().waitFor({ timeout: 25000 }).catch(() => {});
-  await p.waitForTimeout(2500); // let the merged set settle
+  const rowSelector = '[data-testid="search-results"] [data-row]';
+  await p.locator(rowSelector).first().waitFor({ timeout: 25000 }).catch(() => {});
+  await p.waitForTimeout(6000); // let the merged set settle
 
-  const results = await p.evaluate(() =>
-    [...document.querySelectorAll('.card')].slice(0, 30).map((card) => {
+  const results = await p.evaluate((selector) =>
+    [...document.querySelectorAll(selector)].slice(0, 30).map((card) => {
       const title = card.querySelector('.card-title')?.textContent?.trim() ?? '';
       const artist = card.querySelector('button.text-sm, button.text-xs')?.textContent?.trim() ?? '';
       return `${title} ~ ${artist}`;
-    })
+    }),
+    rowSelector
   );
 
   const hits = results.map((r) => re.test(r));

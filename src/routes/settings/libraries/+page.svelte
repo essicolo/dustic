@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { forgetLibrary } from '$lib/services/searchIndex';
 	import { settings } from '$lib/stores/settings';
 	import type { WebDAVLibrary } from '$lib/types';
 	import { testLibrary } from '$lib/services/webdavLibrary';
@@ -127,6 +128,7 @@
 	function handleRemove(lib: WebDAVLibrary) {
 		if (!confirm($_('settings.libraries.removeConfirm', { values: { name: lib.name } }))) return;
 		settings.removeWebDAVLibrary(lib.id);
+		void forgetLibrary(lib.id);
 		refresh();
 	}
 

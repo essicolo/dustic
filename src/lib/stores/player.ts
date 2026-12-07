@@ -7,6 +7,7 @@ import { history } from './history';
 import { getNextTrack as getAutoplayTrack } from '$lib/services/autoplay';
 import { unifiedGetTrack as getTrack } from '$lib/services/sources';
 import { offlineStorage } from '$lib/services/offlineStorage';
+import { remember } from '$lib/services/searchIndex';
 import { settings } from './settings';
 import { notifications } from './notifications';
 import { decodeIdentifier, fetchTrackBlob, findLibrary } from '$lib/services/webdavLibrary';
@@ -440,6 +441,7 @@ function createPlayerStore() {
 
 			// Add to history when starting to play
 			history.addTrack(track.identifier, 0);
+			void remember([track]); // so the history can be searched by name
 
 			// Update Media Session API for lock screen/notification controls
 			if ('mediaSession' in navigator) {

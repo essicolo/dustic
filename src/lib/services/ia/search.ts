@@ -22,6 +22,7 @@ import { IASearchResponseSchema, IAMetadataResponseSchema } from '$lib/schemas/a
 import type { IAMetadataResponse } from '$lib/schemas/archive';
 import { requestDeduplicator } from '$lib/utils/requestDeduplication';
 import { devLog } from '$lib/utils/logger';
+import { remember } from '../searchIndex';
 import {
 	cleanSearchInput,
 	docToTrack,
@@ -224,6 +225,7 @@ export async function fetchItemsByIdentifiers(identifiers: string[]): Promise<Ma
 		})
 	);
 
+	void remember([...found.values()]);
 	return found;
 }
 
@@ -253,20 +255,12 @@ function extractPotentialIdentifier(title: string): string | null {
 }
 
 /**
- * Smart search: tries multiple strategies to find items
- * 1. Direct identifier lookup (if looks like identifier)
- * 2. Identifier field search (if looks like identifier)
- * 3. Extract potential identifier from concert title pattern
- * 4. Regular text search with filters
- * 5. Text search without format filters (if no results)
- * 6. Creator + date search (for concerts)
+ * Direct lookups for input that looks like an identifier or a concert title.
  */
-export async function smartSearch(
-	params: SearchParams,
+async function findByIdentifier(
+	cleaned: string,
 	signal?: AbortSignal
-): Promise<SearchResult> {
-	const cleaned = cleanSearchInput(params.query);
-
+): Promise<SearchResult | null> {
 	// Strategy 1 & 2: If the input looks like an identifier, try direct resolution first
 	if (looksLikeIdentifier(cleaned)) {
 		// 1. Try direct metadata API lookup
@@ -300,8 +294,41 @@ export async function smartSearch(
 		}
 	}
 
-	// Strategy 4: Regular text search with format filters
-	const textResult = await search({ ...params, query: cleaned }, signal);
+	return null;
+}
+
+/**
+ * Smart search: tries multiple strategies to find items
+ * 1. Direct identifier lookup (if looks like identifier)
+ * 2. Identifier field search (if looks like identifier)
+ * 3. Extract potential identifier from concert title pattern
+ * 4. Regular text search with filters
+ * 5. Text search without format filters (if no results)
+ * 6. Creator + date search (for concerts)
+ */
+export async function smartSearch(
+	params: SearchParams,
+	signal?: AbortSignal
+): Promise<SearchResult> {
+	signal?.throwIfAborted();
+	const cleaned = cleanSearchInput(params.query);
+
+	// Strategy 4, the text search, starts at once: an identifier lookup that
+	// misses must not delay it. It is cancelled if a lookup hits.
+	const textController = new AbortController();
+	const cancelText = () => textController.abort(signal?.reason);
+	signal?.addEventListener('abort', cancelText, { once: true });
+	const textSearch = search({ ...params, query: cleaned }, textController.signal);
+	textSearch.catch(() => {}); // observed below, if it is still wanted
+
+	// Strategies 1-3: the input names a particular item.
+	const named = await findByIdentifier(cleaned, signal);
+	if (named) {
+		cancelText();
+		return named;
+	}
+
+	const textResult = await textSearch;
 	if (textResult.items.length > 0) {
 		return textResult;
 	}

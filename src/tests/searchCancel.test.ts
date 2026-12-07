@@ -49,3 +49,22 @@ describe('superseded searches', () => {
 		await expect(second).resolves.toBe('answer');
 	});
 });
+
+describe('identifier-looking queries', () => {
+	beforeEach(() => cache.clear());
+
+	it('starts the text search without waiting for the lookup', async () => {
+		const urls: string[] = [];
+		// The metadata lookup never answers.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((url: string) => {
+				urls.push(url);
+				return url.includes('/metadata/') ? new Promise<Response>(() => {}) : Promise.resolve(empty());
+			})
+		);
+		void smartSearch({ query: '65daysofstatic' }).catch(() => {});
+		await vi.waitFor(() => expect(urls.some((u) => u.includes('advancedsearch'))).toBe(true));
+		expect(urls.some((u) => u.includes('/metadata/'))).toBe(true);
+	});
+});

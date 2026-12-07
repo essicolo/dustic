@@ -8,6 +8,8 @@ import { settings } from '$lib/stores/settings';
 import { unavailableItems } from '$lib/stores/unavailable';
 import { CONTENT_TYPES } from '$lib/utils/constants';
 import { withCache } from '$lib/utils/cache';
+import { matchScore } from '$lib/utils/textMatch';
+import { remember } from './searchIndex';
 
 interface EnrichedParams {
 	params: SearchParams;
@@ -195,18 +197,28 @@ export async function unifiedSearch(
 		error = reason instanceof Error ? reason.message : String(reason);
 	}
 
-	// Interleave results: alternate IA and FW tracks so both sources are visible
+	// FunkWhale answers in upload order, so for typed searches only hits whose
+	// names match earn a place among the archive's results; the rest follow.
+	// Browsing sends a type or genre as the query, which names rarely contain.
+	const words = params.query?.trim().toLowerCase() ?? '';
+	const typeName = CONTENT_TYPES.find((t) => t.id === params.contentType)?.name.toLowerCase();
+	const typed = !!words && words !== typeName && words !== params.tag?.toLowerCase();
+	const matches = (t: Track) =>
+		!typed || matchScore(words, t.title, `${t.artist} ${t.album ?? ''}`) > 0;
+	const relevant = fwItems.filter(matches);
+
+	// Interleave: a few IA results, then a FW one, so both sources are visible.
 	const merged: typeof iaItems = [];
 	let ia = 0, fw = 0;
-	while (ia < iaItems.length || fw < fwItems.length) {
-		// Add a few IA results, then a FW result (roughly 3:1 ratio)
+	while (ia < iaItems.length || fw < relevant.length) {
 		for (let i = 0; i < 3 && ia < iaItems.length; i++) {
 			merged.push(iaItems[ia++]);
 		}
-		if (fw < fwItems.length) {
-			merged.push(fwItems[fw++]);
+		if (fw < relevant.length) {
+			merged.push(relevant[fw++]);
 		}
 	}
+	merged.push(...fwItems.filter((t) => !matches(t)));
 
 	// Drop rows the archive has already told us it no longer serves. Its
 	// search index outlives removed items, so a dead item keeps returning a
@@ -234,7 +246,7 @@ export async function unifiedSearch(
  * Results are cached for 30 minutes to avoid refetching on page revisits.
  */
 export async function unifiedGetTrack(identifier: string): Promise<Track | null> {
-	return withCache(
+	const resolve = () => withCache(
 		`track:${identifier}`,
 		async () => {
 			if (isWebDAVTrack(identifier)) {
@@ -252,4 +264,7 @@ export async function unifiedGetTrack(identifier: string): Promise<Track | null>
 		},
 		30 * 60 * 1000 // 30 minutes
 	);
+	const track = await resolve();
+	if (track) void remember([{ ...track, identifier }]);
+	return track;
 }

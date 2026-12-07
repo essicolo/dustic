@@ -9,6 +9,7 @@
 	import type { Track, SearchParams } from '$lib/types';
 	import Icon from '@iconify/svelte';
 	import AudioCard from '$lib/components/AudioCard.svelte';
+	import LocalResults from '$lib/components/LocalResults.svelte';
 	import { offline } from '$lib/stores/offline';
 
 	import { goto } from '$app/navigation';
@@ -564,6 +565,10 @@
 	{/if}
 
 	<!-- Results -->
+	{#if searchQuery.trim()}
+		<LocalResults query={searchQuery} />
+	{/if}
+
 	{#if error}
 		<div class="alert alert-error mb-4">
 			<span>{error}</span>
@@ -575,7 +580,7 @@
 			<span class="loading loading-spinner loading-lg text-primary"></span>
 		</div>
 	{:else if results.length > 0}
-		<div class="divide-y divide-base-300 border-y border-base-300 mb-6">
+		<div class="divide-y divide-base-300 border-y border-base-300 mb-6" data-testid="search-results">
 			{#each results as item (item.identifier)}
 				<AudioCard item={item} type="album" layout="list" />
 			{/each}

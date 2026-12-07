@@ -325,7 +325,20 @@
 		"emptyPromptSub": "depuis Internet Archive et FunkWhale",
 		"previous": "Précédent",
 		"next": "Suivant",
-		"pageOf": "Page {current} sur {total}"
+		"pageOf": "Page {current} sur {total}",
+		"yourLibrary": "Votre bibliothèque",
+		"online": "Résultats en ligne",
+		"showAll": "Tout afficher ({count})",
+		"showFewer": "Réduire",
+		"folder": "Dossier",
+		"playlistTracks": "{count, plural, one {Liste de lecture · # piste} other {Liste de lecture · # pistes}}",
+		"tag": {
+			"download": "Téléchargé",
+			"favorite": "Favori",
+			"playlist": "Dans une liste",
+			"history": "Écouté",
+			"webdav": "WebDAV"
+		}
 	},
 	"browseType": {
 		"unknown": "Type de contenu inconnu",

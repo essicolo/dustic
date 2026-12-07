@@ -1,19 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { base } from '$app/paths';
-	import { library } from '$lib/stores/library';
 	import { settings } from '$lib/stores/settings';
 	import {
 		offline,
 		offlineBreakdown,
-		isInOfflineFolder,
 		type OfflineFolder,
 		type SourceKey
 	} from '$lib/stores/offline';
 	import { formatBytes, type OfflineTrack } from '$lib/services/offlineStorage';
-	import { findOrphanedTracks } from '$lib/services/orphanDetection';
 	import { decodeIdentifier, isPathInside, toRelativePath } from '$lib/services/webdavLibrary';
 	import Icon from '$lib/components/Icon.svelte';
+	import DownloadsList from '$lib/components/DownloadsList.svelte';
 	import { _ } from '$lib/i18n';
 
 	const SOURCES: { key: SourceKey; icon: string }[] = [
@@ -22,9 +20,6 @@
 		{ key: 'webdav', icon: 'mdi:folder-network' }
 	];
 
-	let orphanedTracks: OfflineTrack[] = [];
-	let selectedOrphans: Set<string> = new Set();
-	let orphanScanDone = false;
 	let clearing = false;
 
 	onMount(() => {
@@ -69,48 +64,9 @@
 		clearing = true;
 		try {
 			await offline.clearAll();
-			orphanedTracks = [];
-			orphanScanDone = false;
 		} finally {
 			clearing = false;
 		}
-	}
-
-	function handleScanOrphans() {
-		const orphans = findOrphanedTracks(
-			$offline.offlineTracks,
-			$library.favorites,
-			$library.playlists,
-			$isInOfflineFolder
-		);
-		orphanedTracks = orphans;
-		selectedOrphans = new Set(orphans.map((ot) => ot.track.identifier));
-		orphanScanDone = true;
-	}
-
-	$: allOrphansSelected = orphanedTracks.length > 0 && selectedOrphans.size === orphanedTracks.length;
-	$: selectedOrphanSize = orphanedTracks
-		.filter((ot) => selectedOrphans.has(ot.track.identifier))
-		.reduce((sum, ot) => sum + (ot.fileSize || 0), 0);
-
-	function toggleOrphan(id: string) {
-		selectedOrphans = new Set(selectedOrphans);
-		if (selectedOrphans.has(id)) selectedOrphans.delete(id);
-		else selectedOrphans.add(id);
-	}
-
-	function toggleAllOrphans() {
-		selectedOrphans = allOrphansSelected
-			? new Set()
-			: new Set(orphanedTracks.map((ot) => ot.track.identifier));
-	}
-
-	async function removeSelectedOrphans() {
-		for (const id of selectedOrphans) {
-			await offline.deleteTrack(id);
-		}
-		orphanedTracks = orphanedTracks.filter((ot) => !selectedOrphans.has(ot.track.identifier));
-		selectedOrphans = new Set();
 	}
 </script>
 
@@ -191,6 +147,22 @@
 		</div>
 	</section>
 
+	<section class="border-t border-base-300 pt-6">
+		<label class="flex items-start gap-3 cursor-pointer">
+			<input
+				type="checkbox"
+				class="toggle toggle-primary toggle-sm mt-0.5"
+				checked={$settings.confirmRemoveDownload !== false}
+				on:change={(e) => settings.setConfirmRemoveDownload(e.currentTarget.checked)}
+				data-testid="confirm-remove-toggle"
+			/>
+			<span>
+				<span class="block font-medium">{$_('settings.offline.confirmRemove')}</span>
+				<span class="block text-sm text-base-content/60">{$_('settings.offline.confirmRemoveHelp')}</span>
+			</span>
+		</label>
+	</section>
+
 	<!-- WebDAV folders kept offline -->
 	<section class="border-t border-base-300 pt-6">
 		<h3 class="text-lg font-semibold mb-1">
@@ -263,63 +235,7 @@
 		{/if}
 	</section>
 
-	<!-- Orphan Detection -->
-	<section class="border-t border-base-300 pt-6">
-		<button on:click={handleScanOrphans} class="btn btn-outline btn-sm gap-2">
-			<Icon icon="solar:magnifer-bold" width="16" />
-			{$_('settings.offline.findOrphans')}
-		</button>
-
-		{#if orphanScanDone && orphanedTracks.length === 0}
-			<div class="alert alert-success mt-3 text-sm">
-				<Icon icon="solar:check-circle-bold" width="18" />
-				<span>{$_('settings.offline.allReferenced')}</span>
-			</div>
-		{/if}
-
-		{#if orphanedTracks.length > 0}
-			<div class="border border-warning/30 rounded-lg p-3 mt-3">
-				<div class="flex items-center justify-between mb-2">
-					<span class="text-sm font-medium text-warning">
-						{$_('settings.offline.orphansFound', { values: { count: orphanedTracks.length } })}
-					</span>
-				</div>
-
-				<label class="flex items-center gap-2 text-sm cursor-pointer mb-2 opacity-70">
-					<input
-						type="checkbox"
-						class="checkbox checkbox-sm"
-						checked={allOrphansSelected}
-						on:change={toggleAllOrphans}
-					/>
-					{$_('settings.offline.selectAll')}
-				</label>
-
-				<div class="max-h-48 overflow-y-auto space-y-1">
-					{#each orphanedTracks as ot (ot.track.identifier)}
-						<label class="flex items-center gap-2 text-sm cursor-pointer py-1 px-1 rounded hover:bg-base-300">
-							<input
-								type="checkbox"
-								class="checkbox checkbox-sm"
-								checked={selectedOrphans.has(ot.track.identifier)}
-								on:change={() => toggleOrphan(ot.track.identifier)}
-							/>
-							<span class="truncate flex-1">{ot.track.title || ot.track.identifier}</span>
-							{#if ot.fileSize}
-								<span class="text-base-content/40 shrink-0 text-xs">{formatBytes(ot.fileSize)}</span>
-							{/if}
-						</label>
-					{/each}
-				</div>
-
-				{#if selectedOrphans.size > 0}
-					<button on:click={removeSelectedOrphans} class="btn btn-warning btn-sm w-full mt-3">
-						{$_('settings.offline.removeOrphans', { values: { count: selectedOrphans.size, size: formatBytes(selectedOrphanSize) } })}
-					</button>
-				{/if}
-			</div>
-		{/if}
-	</section>
+	<DownloadsList />
 
 	<!-- Info + danger zone -->
 	<section class="border-t border-base-300 pt-6 space-y-3 text-sm text-base-content/70">

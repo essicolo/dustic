@@ -113,6 +113,7 @@ export interface UserProfile {
 		webdavLibraries?: WebDAVLibrary[];
 		theme?: string; // ThemeId — sync'd via WebDAV profile
 		iaEnabled?: boolean; // Internet Archive on/off (defaults true)
+		confirmRemoveDownload?: boolean; // Ask before removing a download (defaults true)
 	};
 	// Player state persistence
 	lastPlayedTrack?: Track; // Last track that was playing when app closed

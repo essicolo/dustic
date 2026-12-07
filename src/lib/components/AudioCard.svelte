@@ -9,6 +9,9 @@
 	import { queue } from '$lib/stores/queue';
 	import { player } from '$lib/stores/player';
 	import { notifications } from '$lib/stores/notifications';
+	import { isOfflineAvailable, downloadCounts } from '$lib/stores/offline';
+	import { requestRemoveDownload, openDownloadOptions } from '$lib/stores/downloadActions';
+	import { longpress } from '$lib/actions/longpress';
 	import {
 		unavailableItems,
 		isUnplayableItemError,
@@ -57,7 +60,6 @@
 	let tracks: Track[] = item.tracks || [];
 	let actionsButton: HTMLElement;
 	let actionsMenu: HTMLElement;
-	let longPressTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// `actionsLayout` is preserved as a prop for backwards compat but the
 	// inline action row was replaced by a single overflow menu in the
@@ -108,28 +110,18 @@
 		}
 	}
 
+	function openActions() {
+		showActions = true;
+		setTimeout(positionActionsMenu, 0);
+		// The menu names the album's track count; a failure here is reported
+		// when the user actually asks for something.
+		if (isAlbum && tracks.length === 0) void ensureTracks().catch(() => {});
+	}
+
 	function toggleActions(event: MouseEvent) {
 		event.stopPropagation();
-		showActions = !showActions;
-		if (showActions) {
-			setTimeout(positionActionsMenu, 0);
-		}
-	}
-
-	function startLongPress(event: TouchEvent) {
-		cancelLongPress();
-		longPressTimer = setTimeout(() => {
-			event.preventDefault();
-			showActions = true;
-			setTimeout(positionActionsMenu, 0);
-		}, 500);
-	}
-
-	function cancelLongPress() {
-		if (longPressTimer) {
-			clearTimeout(longPressTimer);
-			longPressTimer = null;
-		}
+		if (showActions) showActions = false;
+		else openActions();
 	}
 
 	function clickOutside(node: HTMLElement) {
@@ -153,6 +145,12 @@
 	$: playlists = Object.values($library.playlists).sort((a, b) => b.updated - a.updated);
 	$: isFW = isFunkwhaleTrack(item.identifier);
 	$: isWD = item.identifier.startsWith('wd:');
+	// An Internet Archive item holding possibly several tracks.
+	$: isAlbum = type === 'album' && !isFW && !isWD && !item.identifier.includes('#');
+	$: isDownloaded = isAlbum
+		? $downloadCounts.has(item.identifier)
+		: $isOfflineAvailable(item.identifier);
+	$: downloadTarget = { identifier: item.identifier, title: displayTitle, album: isAlbum };
 
 	// WebDAV cards display tags read from the file itself (overriding the
 	// path-derived heuristics) and the embedded cover art when present.
@@ -362,7 +360,8 @@
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
+		// Enter on a button inside the card belongs to that button.
+		if (e.key === 'Enter' && e.target === e.currentTarget) {
 			e.preventDefault();
 			handleNavigate();
 		}
@@ -459,10 +458,7 @@
 		class:my-2={layout === 'list'}
 		class:ml-2={layout === 'list'}
 		class:flex-shrink-0={layout === 'list'}
-		on:touchstart={startLongPress}
-		on:touchend={cancelLongPress}
-		on:touchmove={cancelLongPress}
-		on:touchcancel={cancelLongPress}
+		use:longpress={openActions}
 	>
 		{#if isWD && !thumb}
 			<!-- WebDAV tracks: pulse while the tag read and the Deezer lookup
@@ -502,6 +498,21 @@
 				</button>
 			{/if}
 		</div>
+		{#if isDownloaded}
+			<button
+				type="button"
+				class="absolute bottom-0.5 left-0.5 z-10 flex rounded-full bg-base-100/90 {layout === 'list'
+					? 'p-0.5'
+					: 'p-1 before:absolute before:-inset-1.5'}"
+				use:longpress={() => openDownloadOptions(downloadTarget)}
+				on:click|stopPropagation={() => requestRemoveDownload(downloadTarget)}
+				title={$_('components.download.downloadedTitle')}
+				aria-label={$_('components.download.downloadedTitle')}
+				data-testid="downloaded-badge"
+			>
+				<Icon icon="solar:check-circle-bold" width="14" class="text-success" />
+			</button>
+		{/if}
 	</figure>
 
 	<div
@@ -578,10 +589,14 @@
 								class="menu p-2 shadow-2xl bg-base-300 rounded-box min-w-[14rem] w-max max-w-xs"
 							>
 								<li>
-									<div class="p-0">
+									<div class="flex flex-col items-stretch p-0">
 										<DownloadButton
-											track={tracks?.[0] || item}
+											track={isAlbum ? item : tracks?.[0] || item}
 											lazy={!tracks?.length}
+											album={isAlbum}
+											albumTracks={tracks}
+											loadAlbumTracks={ensureTracks}
+											on:done={() => (showActions = false)}
 											size="sm"
 											showLabel={true}
 											className="w-full justify-start gap-3 px-4 font-normal normal-case"

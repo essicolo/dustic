@@ -57,6 +57,8 @@ function createPlayerStore() {
 	let lastSuccessfulTrack: Track | null = null;
 	// Monotonic token for play() invocations; see play().
 	let latestPlayToken = 0;
+	// Removing the download of the playing track must not cut it off.
+	offlineStorage.setUrlInUseCheck((url) => audioElement?.src === url);
 	// Detached element used to warm the HTTP cache for the upcoming track.
 	let preloadElement: HTMLAudioElement | null = null;
 

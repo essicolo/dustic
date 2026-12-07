@@ -19,8 +19,24 @@ export interface OfflineTrack {
 	downloadedAt: number;
 	fileSize?: number;
 	mimeType?: string;
+	/**
+	 * The user asked for this file itself, not only for a folder containing
+	 * it, so removing the folder's offline copy keeps it.
+	 */
+	manual?: boolean;
 	/** Legacy field: older versions persisted a session blob URL here. Ignored. */
 	blobUrl?: string;
+}
+
+/** A download taken out of storage, with what is needed to put it back. */
+export interface RemovedDownload {
+	record: OfflineTrack;
+	audio: Blob | null;
+}
+
+export interface DownloadOptions {
+	signal?: AbortSignal;
+	manual?: boolean;
 }
 
 export interface StorageInfo {
@@ -92,16 +108,17 @@ async function readWithProgress(response: Response, onProgress?: (pct: number) =
  * especially) sometimes answer without CORS headers; in that case retry
  * through the same-origin proxy rather than failing the download.
  */
-async function fetchAudio(url: string): Promise<Response> {
+async function fetchAudio(url: string, signal?: AbortSignal): Promise<Response> {
 	const isCrossOrigin = /^https?:\/\//i.test(url) && new URL(url).origin !== location.origin;
 	try {
-		const response = await fetch(url);
+		const response = await fetch(url, { signal });
 		if (response.ok) return response;
 		if (!isCrossOrigin) throw new Error(`Download failed: HTTP ${response.status}`);
 	} catch (err) {
-		if (!isCrossOrigin) throw err;
+		// A cancelled download must not be retried through the proxy.
+		if (!isCrossOrigin || signal?.aborted) throw err;
 	}
-	const proxied = await fetch(`/api/cors-proxy?url=${encodeURIComponent(url)}`);
+	const proxied = await fetch(`/api/cors-proxy?url=${encodeURIComponent(url)}`, { signal });
 	if (!proxied.ok) throw new Error(`Download failed: HTTP ${proxied.status}`);
 	return proxied;
 }
@@ -112,6 +129,14 @@ class OfflineStorage {
 	/** Session blob URLs, keyed by stored identifier. Never persisted. */
 	private blobUrls = new Map<string, string>();
 	private persistRequested = false;
+	/** Blob URLs removed while the audio element was still playing them. */
+	private retiredUrls = new Set<string>();
+	private isUrlInUse: (url: string) => boolean = () => false;
+
+	/** The player reports which blob URL it holds, so it is not pulled away. */
+	setUrlInUseCheck(check: (url: string) => boolean): void {
+		this.isUrlInUse = check;
+	}
 
 	async init(): Promise<void> {
 		if (!browser || typeof indexedDB === 'undefined') return;
@@ -168,7 +193,12 @@ class OfflineStorage {
 	 * track's original streamUrl; metadata goes to IndexedDB last, so a track
 	 * is only ever reported as offline once its audio is fully stored.
 	 */
-	async downloadTrack(track: Track, onProgress?: (progress: number) => void): Promise<void> {
+	async downloadTrack(
+		track: Track,
+		onProgress?: (progress: number) => void,
+		options: DownloadOptions = {}
+	): Promise<void> {
+		const { signal } = options;
 		if (!browser) throw new Error('Cannot download in non-browser environment');
 		if (!track.streamUrl || track.streamUrl.startsWith('blob:')) {
 			throw new Error('Track has no downloadable URL');
@@ -191,14 +221,16 @@ class OfflineStorage {
 				? findLibrary(settings.getWebDAVLibraries(), decoded.libraryId)
 				: undefined;
 			if (!decoded || !library) throw new Error('WebDAV library not found');
-			blob = await fetchTrackBlob(library, decoded.path, onProgress);
+			blob = await fetchTrackBlob(library, decoded.path, onProgress, signal);
 			mimeType = resolveMimeType(blob.type, decoded.path);
 		} else {
-			const response = await fetchAudio(track.streamUrl);
+			const response = await fetchAudio(track.streamUrl, signal);
 			mimeType = resolveMimeType(response.headers.get('content-type'), track.filename || track.streamUrl);
 			blob = await readWithProgress(response, onProgress);
 		}
 
+		// Nothing is written once cancelled: an earlier copy stays as it was.
+		signal?.throwIfAborted();
 		if (blob.size === 0) throw new Error('Downloaded file is empty');
 		const typed = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
 
@@ -211,11 +243,13 @@ class OfflineStorage {
 		);
 
 		try {
+			const previous = await this.getRecord(track.identifier);
 			await this.saveTrack({
 				track,
 				downloadedAt: Date.now(),
 				fileSize: typed.size,
-				mimeType
+				mimeType,
+				manual: options.manual || previous?.manual || undefined
 			});
 		} catch (err) {
 			// Don't leave orphaned bytes behind if the metadata write fails.
@@ -276,11 +310,16 @@ class OfflineStorage {
 	}
 
 	private revokeBlobUrl(identifier: string): void {
-		const url = this.blobUrls.get(identifier);
-		if (url) {
-			URL.revokeObjectURL(url);
-			this.blobUrls.delete(identifier);
+		for (const retired of this.retiredUrls) {
+			if (this.isUrlInUse(retired)) continue;
+			URL.revokeObjectURL(retired);
+			this.retiredUrls.delete(retired);
 		}
+		const url = this.blobUrls.get(identifier);
+		if (!url) return;
+		this.blobUrls.delete(identifier);
+		if (this.isUrlInUse(url)) this.retiredUrls.add(url);
+		else URL.revokeObjectURL(url);
 	}
 
 	private async deleteRecord(identifier: string): Promise<void> {
@@ -294,15 +333,48 @@ class OfflineStorage {
 		});
 	}
 
-	async deleteTrack(identifier: string): Promise<void> {
-		const offlineTrack = await this.getTrack(identifier);
-		if (!offlineTrack) return;
-		const storedId = offlineTrack.track.identifier;
+	/**
+	 * Delete a download under all its identifier spellings. With
+	 * `keepAudio`, returns what `restoreTrack` needs to undo the removal.
+	 */
+	async deleteTrack(identifier: string, keepAudio = false): Promise<RemovedDownload[]> {
+		const records: OfflineTrack[] = [];
+		for (const id of identifierVariants(identifier)) {
+			const record = await this.getRecord(id);
+			if (record) records.push(record);
+		}
+		if (records.length === 0) return [];
 
 		const cache = await caches.open(OFFLINE_CACHE_NAME);
-		await cache.delete(offlineTrack.track.streamUrl);
-		this.revokeBlobUrl(storedId);
-		await this.deleteRecord(storedId);
+		const removed: RemovedDownload[] = [];
+		// Read every copy before deleting any: two spellings of one track can
+		// share a cache entry.
+		for (const record of records) {
+			const hit = keepAudio ? await cache.match(record.track.streamUrl) : undefined;
+			removed.push({ record, audio: hit ? await hit.blob() : null });
+		}
+		for (const record of records) {
+			await cache.delete(record.track.streamUrl);
+			this.revokeBlobUrl(record.track.identifier);
+			await this.deleteRecord(record.track.identifier);
+		}
+		return removed;
+	}
+
+	/** Put a removed download back, without touching the network. */
+	async restoreTrack({ record, audio }: RemovedDownload): Promise<void> {
+		if (!audio) return;
+		const cache = await caches.open(OFFLINE_CACHE_NAME);
+		await cache.put(
+			record.track.streamUrl,
+			new Response(audio, {
+				headers: {
+					'Content-Type': record.mimeType || audio.type || 'audio/mpeg',
+					'Content-Length': String(audio.size)
+				}
+			})
+		);
+		await this.saveTrack(record);
 	}
 
 	/**
@@ -351,8 +423,7 @@ class OfflineStorage {
 
 	async clearAll(): Promise<void> {
 		await this.init();
-		for (const url of this.blobUrls.values()) URL.revokeObjectURL(url);
-		this.blobUrls.clear();
+		for (const id of [...this.blobUrls.keys()]) this.revokeBlobUrl(id);
 
 		if (this.db) {
 			await new Promise<void>((resolve, reject) => {

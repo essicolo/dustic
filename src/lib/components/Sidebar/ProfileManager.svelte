@@ -244,6 +244,9 @@
 			if (profile.settings.funkwhaleInstances) {
 				settings.setFunkwhaleInstances(profile.settings.funkwhaleInstances);
 			}
+			if (profile.settings.confirmRemoveDownload !== undefined) {
+				settings.setConfirmRemoveDownload(profile.settings.confirmRemoveDownload);
+			}
 			// (legacy `favoriteInfluencedAutoplay` from older exports is
 			// silently dropped — that toggle was replaced by the
 			// per-rule weight slider in the autoplay editor.)
@@ -271,7 +274,8 @@
 		if (orphans.length === 0) return;
 
 		orphanedTracks = orphans;
-		selectedOrphans = new Set(orphans.map((ot) => ot.track.identifier));
+		// A download can be wanted without being a favorite: pick nothing.
+		selectedOrphans = new Set();
 	}
 
 	$: allSelected = orphanedTracks.length > 0 && selectedOrphans.size === orphanedTracks.length;
@@ -297,9 +301,7 @@
 	}
 
 	async function removeSelectedOrphans() {
-		for (const id of selectedOrphans) {
-			await offline.deleteTrack(id);
-		}
+		await offline.removeDownloads([...selectedOrphans]);
 		orphanedTracks = orphanedTracks.filter((ot) => !selectedOrphans.has(ot.track.identifier));
 		selectedOrphans = new Set();
 	}

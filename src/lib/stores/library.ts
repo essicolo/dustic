@@ -73,23 +73,10 @@ function createLibraryStore() {
 		},
 
 		// Favorites
-		async toggleFavorite(id: string, favoriteType: FavoriteType = 'track') {
-			const state = get({ subscribe });
-			const isFav = state.favorites.some((f) => f.id === id);
-
-			// If removing a track from favorites, also remove download
-			if (isFav && favoriteType === 'track') {
-				// Import offline store dynamically to avoid circular dependency
-				const { offline, isInOfflineFolder } = await import('./offline');
-				try {
-					// Tracks inside a WebDAV folder kept offline stay downloaded.
-					if (!get(isInOfflineFolder)(id)) await offline.deleteTrack(id);
-				} catch (e) {
-					// Ignore if not downloaded
-				}
-			}
-
+		// Favorites and downloads are independent: neither changes the other.
+		toggleFavorite(id: string, favoriteType: FavoriteType = 'track') {
 			update((state) => {
+				const isFav = state.favorites.some((f) => f.id === id);
 				const newState = {
 					...state,
 					favorites: isFav

@@ -45,6 +45,7 @@ export interface Settings {
 	theme?: string;
 	iaEnabled?: boolean; // Internet Archive search/browse toggle (defaults true)
 	language?: string; // UI language code (e.g. 'en', 'fr'); undefined = auto-detect
+	confirmRemoveDownload?: boolean; // Ask before removing a download (defaults true)
 }
 
 /**
@@ -309,6 +310,14 @@ function createSettingsStore() {
 		setLanguage(language: string | undefined) {
 			update((state) => {
 				const newState = { ...state, language };
+				saveSettings(newState);
+				return newState;
+			});
+		},
+
+		setConfirmRemoveDownload(confirmRemoveDownload: boolean) {
+			update((state) => {
+				const newState = { ...state, confirmRemoveDownload };
 				saveSettings(newState);
 				return newState;
 			});

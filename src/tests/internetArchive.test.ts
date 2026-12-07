@@ -236,6 +236,8 @@ describe('exact title/creator pass', () => {
 	beforeEach(async () => (await import('$lib/utils/cache')).cache.clear());
 	afterEach(() => vi.unstubAllGlobals());
 
+	const isPrecise = (q: string) => /(title|creator):"/.test(q);
+
 	function mockSearch(byQuery: (q: string) => string[]) {
 		return vi.fn(async (url: string) => {
 			const q = new URL(String(url)).searchParams.get('q') ?? '';
@@ -262,16 +264,17 @@ describe('exact title/creator pass', () => {
 
 		const exact = fetchMock.mock.calls
 			.map((c) => new URL(String(c[0])).searchParams.get('q') ?? '')
-			.find((q) => q.includes('title:"'));
-		expect(exact, 'no exact-match query was issued').toBeDefined();
-		expect(exact).toContain('title:"explosions in the sky"');
-		expect(exact).toContain('creator:"explosions in the sky"');
-		expect(exact).toContain('AND mediatype:audio');
+			.filter(isPrecise);
+		expect(exact.map((q) => q.split(' AND ')[0]).sort()).toEqual([
+			'creator:"explosions in the sky"',
+			'title:"explosions in the sky"'
+		]);
+		exact.forEach((q) => expect(q).toContain('AND mediatype:audio'));
 	});
 
 	it('puts exact matches first and does not duplicate them', async () => {
 		const fetchMock = mockSearch((q) =>
-			q.includes('title:"') ? ['the-band'] : ['noise-1', 'the-band', 'noise-2']
+			isPrecise(q) ? ['the-band'] : ['noise-1', 'the-band', 'noise-2']
 		);
 		vi.stubGlobal('fetch', fetchMock);
 
@@ -281,8 +284,54 @@ describe('exact title/creator pass', () => {
 		expect(result.items.map((i) => i.identifier)).toEqual(['the-band', 'noise-1', 'noise-2']);
 	});
 
+	it('puts recordings by the query before ones titled with it, spoken word last', async () => {
+		const docs: Record<string, { identifier: string; collection?: string[] }[]> = {
+			creator: [{ identifier: 'by-cohen' }],
+			title: [
+				{ identifier: 'podcast-about', collection: ['podcasts_mirror'] },
+				{ identifier: 'cover-song', collection: ['opensource_audio'] }
+			],
+			broad: [{ identifier: 'mentions' }]
+		};
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				const q = new URL(String(url)).searchParams.get('q') ?? '';
+				const kind = q.startsWith('creator:"') ? 'creator' : q.startsWith('title:"') ? 'title' : 'broad';
+				const found = docs[kind];
+				return {
+					ok: true,
+					json: async () => ({ response: { numFound: found.length, start: 0, docs: found } })
+				};
+			})
+		);
+
+		const { search } = await import('$lib/services/internetArchive');
+		const result = await search({ query: 'leonard cohen' });
+
+		expect(result.items.map((i) => i.identifier)).toEqual([
+			'by-cohen',
+			'cover-song',
+			'podcast-about',
+			'mentions'
+		]);
+	});
+
+	it('lists an artist by popularity, with no precision pass', async () => {
+		const fetchMock = mockSearch(() => []);
+		vi.stubGlobal('fetch', fetchMock);
+
+		const { search } = await import('$lib/services/internetArchive');
+		await search({ query: 'The "Fifth" Band', creator: 'The "Fifth" Band' });
+
+		expect(fetchMock.mock.calls).toHaveLength(1);
+		const url = new URL(String(fetchMock.mock.calls[0][0]));
+		expect(url.searchParams.get('sort[]')).toBe('downloads desc');
+		expect(url.searchParams.get('q')).toContain('creator:"The \\"Fifth\\" Band"');
+	});
+
 	it('leaves the broad results alone when nothing matches exactly', async () => {
-		const fetchMock = mockSearch((q) => (q.includes('title:"') ? [] : ['a', 'b']));
+		const fetchMock = mockSearch((q) => (isPrecise(q) ? [] : ['a', 'b']));
 		vi.stubGlobal('fetch', fetchMock);
 
 		const { search } = await import('$lib/services/internetArchive');
@@ -308,14 +357,14 @@ describe('exact title/creator pass', () => {
 			const issued = fetchMock.mock.calls.map(
 				(c) => new URL(String(c[0])).searchParams.get('q') ?? ''
 			);
-			expect(issued.some((q) => q.includes('title:"')), JSON.stringify(params)).toBe(false);
+			expect(issued.some(isPrecise), JSON.stringify(params)).toBe(false);
 		}
 	});
 
 	it('survives the precision pass failing', async () => {
 		const fetchMock = vi.fn(async (url: string) => {
 			const q = new URL(String(url)).searchParams.get('q') ?? '';
-			if (q.includes('title:"')) throw new Error('Network error');
+			if (isPrecise(q)) throw new Error('Network error');
 			return {
 				ok: true,
 				json: async () => ({

@@ -33,3 +33,24 @@ describe('FunkWhale placement', () => {
 		]);
 	});
 });
+
+describe('artists', () => {
+	const by = (id: string, artist: string, title = 'x') => ({ ...track(id, title), artist });
+
+	it('come before anything that only names them', async () => {
+		iaSearch.mockResolvedValue(result([by('ia-own', 'Leonard Cohen'), by('ia-about', 'Radio', 'Leonard Cohen')]));
+		fwSearch.mockResolvedValue(
+			result([by('fw-about', 'Lex Fridman', 'on Leonard Cohen'), by('fw-own', 'Leonard Cohen')])
+		);
+		const items = (await unifiedSearch({ query: 'leonard cohen' })).items.map((t) => t.identifier);
+		expect(items).toEqual(['ia-own', 'fw-own', 'ia-about', 'fw-about']);
+	});
+
+	it('have a page holding only their own recordings', async () => {
+		iaSearch.mockResolvedValue(result([by('ia-own', 'Leonard Cohen')]));
+		fwSearch.mockResolvedValue(result([by('fw-about', 'Lex Fridman', 'on Leonard Cohen')]));
+		const found = await unifiedSearch({ query: 'Leonard Cohen', creator: 'Leonard Cohen' });
+		expect(found.items.map((t) => t.identifier)).toEqual(['ia-own']);
+		expect(found.total).toBe(1);
+	});
+});

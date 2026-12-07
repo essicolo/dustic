@@ -37,6 +37,8 @@ export const QUERIES = [
   { q: 'caspian post rock',          re: /caspian/i },
   { q: 'rimsky korsakov',            re: /rimsky|korsakov|scheherazade|capriccio/i },
   { q: 'bartok concerto for orchestra', re: /bart[oó]k|concerto for orchestra/i },
+  // Relevant only when the artist field says so: podcasts name Cohen in titles.
+  { q: 'leonard cohen',              re: /~.*leonard cohen/i },
 ];
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });

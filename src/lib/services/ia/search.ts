@@ -388,7 +388,7 @@ async function searchWithoutFormatFilter(
 
 	// Add creator filter for artist searches (exact match)
 	if (params.creator) {
-		q += ` AND creator:"${params.creator}"`;
+		q += ` AND creator:"${params.creator.replace(/"/g, '\\"')}"`;
 	}
 
 	// Only add mediatype filter, no format restrictions
@@ -531,7 +531,7 @@ function buildSearchFilters(params: SearchParams): string {
 
 	// Creator filter for artist searches (exact match)
 	if (params.creator) {
-		filters += ` AND creator:"${params.creator}"`;
+		filters += ` AND creator:"${params.creator.replace(/"/g, '\\"')}"`;
 	}
 
 	// Genre browsing. Always paired with the collection scope below: on its
@@ -563,9 +563,13 @@ function buildSearchFilters(params: SearchParams): string {
 	return filters;
 }
 
+/** Podcasts, radio and read-aloud books mention names far more than they are them. */
+const isSpokenWord = (track: Track) =>
+	track.collection.some((c) => /podcast|radio|librivox/i.test(c));
+
 /**
- * High-precision pass: items whose *title or creator* contains the query as a
- * phrase.
+ * High-precision passes, whose hits go ahead of the broad results: recordings
+ * *by* the query first, then recordings *titled* with it.
  *
  * advancedsearch ignores boost operators. Verified against the live API:
  * `(title:(explosions in the sky)^4 OR creator:(...)^3 OR (...))` returns the
@@ -574,45 +578,49 @@ function buildSearchFilters(params: SearchParams): string {
  * any programme that says those words somewhere competes with the band. The
  * `^` weights in buildRelevanceQuery therefore do nothing for ordering.
  *
- * A phrase query on the two fields that actually identify a recording does
- * work: `title:"explosions in the sky"` returns 17 items, all of them the
- * band. So the ranking the API will not do is done here instead, by running
- * the precise query alongside the broad one and putting its hits first.
+ * Phrase queries on the fields that identify a recording do work, so the
+ * ranking the API will not do is done here. Creator and title are asked for
+ * separately: combined, an artist's own records came out below podcasts that
+ * merely name the artist in an episode title.
  */
-async function searchExactMatches(
-	params: SearchParams,
-	signal?: AbortSignal,
-	limit = 12
-): Promise<Track[]> {
+async function searchExactMatches(params: SearchParams, signal?: AbortSignal): Promise<Track[]> {
 	const phrase = params.query.trim();
 	if (!phrase || !isPlainTextQuery(phrase)) return [];
 
-	const q = `(title:"${phrase}" OR creator:"${phrase}")${buildSearchFilters(params)}`;
-	const urlParams = new URLSearchParams({
-		q,
-		fl: SEARCH_FIELDS.join(','),
-		rows: String(limit),
-		page: '1',
-		output: 'json'
-	});
-	const url = `${IA_SEARCH_URL}?${urlParams.toString()}`;
+	const pass = async (field: 'creator' | 'title', rows: number): Promise<Track[]> => {
+		const urlParams = new URLSearchParams({
+			q: `${field}:"${phrase}"${buildSearchFilters(params)}`,
+			fl: SEARCH_FIELDS.join(','),
+			rows: String(rows),
+			page: '1',
+			output: 'json'
+		});
+		// Among equals, what people actually listen to.
+		urlParams.set('sort[]', 'downloads desc');
+		const url = `${IA_SEARCH_URL}?${urlParams.toString()}`;
 
-	try {
-		const data = await withCache(
-			`search:exact:${url}`,
-			async () => {
-				const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
-				return IASearchResponseSchema.parse(await response.json());
-			},
-			3 * 60 * 1000
-		);
-		return data.response.docs.map(docToTrack);
-	} catch (error) {
-		// Never let the precision pass break the search; the broad results
-		// are still perfectly usable on their own.
-		console.warn('[IA Search] Exact-match pass failed:', error);
-		return [];
-	}
+		try {
+			const data = await withCache(
+				`search:exact:${url}`,
+				async () => {
+					const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
+					return IASearchResponseSchema.parse(await response.json());
+				},
+				3 * 60 * 1000
+			);
+			return data.response.docs.map(docToTrack);
+		} catch (error) {
+			// Never let a precision pass break the search; the broad results
+			// are still perfectly usable on their own.
+			console.warn('[IA Search] Exact-match pass failed:', error);
+			return [];
+		}
+	};
+
+	const [byCreator, byTitle] = await Promise.all([pass('creator', 25), pass('title', 25)]);
+	byTitle.sort((a, b) => Number(isSpokenWord(a)) - Number(isSpokenWord(b)));
+	const seen = new Set(byCreator.map((t) => t.identifier));
+	return [...byCreator, ...byTitle.filter((t) => !seen.has(t.identifier))];
 }
 
 export async function search(params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {
@@ -644,9 +652,9 @@ export async function search(params: SearchParams, signal?: AbortSignal): Promis
 		urlParams.set('sort[]', 'date desc');
 	} else if (sort === 'downloads') {
 		urlParams.set('sort[]', 'downloads desc');
-	} else if (params.subject && !query?.trim()) {
-		// Browsing a genre with no search terms: there is no relevance to
-		// rank by, so the archive returns an arbitrary slice of tens of
+	} else if (params.creator || (params.subject && !query?.trim())) {
+		// An artist's page, or browsing a genre with no search terms: there is
+		// no relevance to rank by, so the archive returns an arbitrary slice of tens of
 		// thousands of items. Popularity is the only signal available, and
 		// it is what makes the genre pages show records people listen to.
 		urlParams.set('sort[]', 'downloads desc');
@@ -662,7 +670,8 @@ export async function search(params: SearchParams, signal?: AbortSignal): Promis
 	// ranking: on later pages its handful of hits have already been shown,
 	// and under an explicit date/downloads sort the user has asked for a
 	// different order than "best match".
-	const wantsExactPass = page === 1 && sort === 'relevance' && !!query?.trim();
+	const wantsExactPass =
+		page === 1 && sort === 'relevance' && !params.creator && !!query?.trim();
 	const exactPromise = wantsExactPass ? searchExactMatches(params, signal) : Promise.resolve([]);
 
 	try {

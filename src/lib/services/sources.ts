@@ -180,12 +180,19 @@ export async function unifiedSearch(
 	const iaItems = iaSettled?.status === 'fulfilled' ? iaSettled.value.items : [];
 	const iaTotal = iaSettled?.status === 'fulfilled' ? iaSettled.value.total : 0;
 
-	const fwItems = fwSettled?.status === 'fulfilled' ? fwSettled.value.items : [];
-	const fwTotal = fwSettled?.status === 'fulfilled' ? fwSettled.value.total : 0;
+	let fwItems = fwSettled?.status === 'fulfilled' ? fwSettled.value.items : [];
+	let fwTotal = fwSettled?.status === 'fulfilled' ? fwSettled.value.total : 0;
+	// FunkWhale has no artist filter, only a text search. On an artist's page,
+	// drop what merely mentions the name.
+	const creator = params.creator;
+	if (creator) {
+		fwItems = fwItems.filter((t) => matchScore(creator, t.artist) > 0);
+		fwTotal = fwItems.length;
+	}
 	// FunkWhale reports its own page count, because with several instances
 	// the sum of their totals over-counts: every page queries all of them.
 	const fwPages =
-		fwSettled?.status === 'fulfilled'
+		fwSettled?.status === 'fulfilled' && (!creator || fwItems.length > 0)
 			? (fwSettled.value.pageCount ?? Math.ceil(fwTotal / (params.pageSize || 50)))
 			: 0;
 
@@ -205,20 +212,25 @@ export async function unifiedSearch(
 	const typed = !!words && words !== typeName && words !== params.tag?.toLowerCase();
 	const matches = (t: Track) =>
 		!typed || matchScore(words, t.title, `${t.artist} ${t.album ?? ''}`) > 0;
-	const relevant = fwItems.filter(matches);
+	// Recordings by the artist typed come before anything that names them.
+	const byArtist = (t: Track) => typed && matchScore(words, t.artist) > 0;
+	const own = [...iaItems.filter(byArtist), ...fwItems.filter(byArtist)];
+	const otherIa = iaItems.filter((t) => !byArtist(t));
+	const otherFw = fwItems.filter((t) => !byArtist(t));
+	const relevant = otherFw.filter(matches);
 
 	// Interleave: a few IA results, then a FW one, so both sources are visible.
-	const merged: typeof iaItems = [];
+	const merged: typeof iaItems = [...own];
 	let ia = 0, fw = 0;
-	while (ia < iaItems.length || fw < relevant.length) {
-		for (let i = 0; i < 3 && ia < iaItems.length; i++) {
-			merged.push(iaItems[ia++]);
+	while (ia < otherIa.length || fw < relevant.length) {
+		for (let i = 0; i < 3 && ia < otherIa.length; i++) {
+			merged.push(otherIa[ia++]);
 		}
 		if (fw < relevant.length) {
 			merged.push(relevant[fw++]);
 		}
 	}
-	merged.push(...fwItems.filter((t) => !matches(t)));
+	merged.push(...otherFw.filter((t) => !matches(t)));
 
 	// Drop rows the archive has already told us it no longer serves. Its
 	// search index outlives removed items, so a dead item keeps returning a

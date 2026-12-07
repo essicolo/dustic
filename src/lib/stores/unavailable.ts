@@ -20,12 +20,20 @@ const STORAGE_KEY = 'dustic-unavailable-items';
 /** Bounded so a long-lived profile cannot grow this without limit. */
 const MAX_ENTRIES = 500;
 
+/**
+ * Only Internet Archive items belong here. WebDAV (`wd:`) and FunkWhale
+ * (`fw:`) tracks are not the archive's to withdraw, and a WebDAV id used to
+ * land here when its title link opened the archive's item page — hiding a
+ * file the user owns. Such entries are dropped on load.
+ */
+const isArchiveId = (id: string) => !/^(wd|fw):/.test(id);
+
 function load(): string[] {
 	if (!browser) return [];
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		const parsed = raw ? JSON.parse(raw) : [];
-		return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+		return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string' && isArchiveId(v)) : [];
 	} catch {
 		return [];
 	}
@@ -52,7 +60,7 @@ function createUnavailableStore() {
 		mark(identifier: string) {
 			// Track-level ids ("item#3") share the fate of their item.
 			const id = identifier.split('#')[0];
-			if (!id) return;
+			if (!id || !isArchiveId(id)) return;
 			const current = get({ subscribe });
 			if (current.includes(id)) return;
 			persist([...current, id].slice(-MAX_ENTRIES));

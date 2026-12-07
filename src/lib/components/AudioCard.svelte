@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { onMount, createEventDispatcher } from 'svelte';
+	import { createEventDispatcher } from 'svelte';
 	import { base } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import Icon from '@iconify/svelte';
 
 	// Stores
-	import { library } from '$lib/stores/library';
+	import { library, favoriteIds } from '$lib/stores/library';
 	import { queue } from '$lib/stores/queue';
 	import { player } from '$lib/stores/player';
 	import { notifications } from '$lib/stores/notifications';
@@ -48,7 +48,6 @@
 	export let layout: 'tile' | 'list' = 'tile';
 	export let compact = false;
 	export let showRemoveFromQueue = false;
-	export let actionsLayout: 'full' | 'collapsed' | 'auto' = 'auto';
 	export let inQueue = false; // When true, clicking plays at queue index instead of replacing queue
 	export let queueIndex: number | undefined = undefined; // Index in queue (when inQueue is true)
 
@@ -61,12 +60,16 @@
 	let actionsButton: HTMLElement;
 	let actionsMenu: HTMLElement;
 
-	// `actionsLayout` is preserved as a prop for backwards compat but the
-	// inline action row was replaced by a single overflow menu in the
-	// rebrand. See README "Change 1".
-	let windowWidth = 0;
-	$: void actionsLayout;
-	$: void windowWidth;
+	// Lists without a key reuse a card for another item. Nothing resolved or
+	// opened for the previous one may carry over, or play would start it.
+	let shownId = item.identifier;
+	$: if (item.identifier !== shownId) {
+		shownId = item.identifier;
+		tracks = item.tracks || [];
+		isFetching = false;
+		showActions = false;
+		showPlaylistSelector = false;
+	}
 
 	// --- Portal Action for Dropdown ---
 	function portal(node: HTMLElement) {
@@ -124,25 +127,54 @@
 		else openActions();
 	}
 
-	function clickOutside(node: HTMLElement) {
-		const handleClick = (event: MouseEvent) => {
-			if (node && !node.contains(event.target as Node) && !actionsButton.contains(event.target as Node)) {
-				showActions = false;
-			}
+	// Page-wide listeners exist only while something is open: a results page
+	// holds fifty cards.
+	function actionsDismiss(node: HTMLElement) {
+		const outside = (event: MouseEvent) => {
+			const target = event.target as Node;
+			if (!node.contains(target) && !actionsButton.contains(target)) showActions = false;
 		};
-
-		document.addEventListener('click', handleClick, true);
-
+		const escape = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') showActions = false;
+		};
+		const reposition = () => positionActionsMenu();
+		document.addEventListener('click', outside, true);
+		window.addEventListener('keydown', escape);
+		window.addEventListener('scroll', reposition, true);
+		window.addEventListener('resize', reposition);
 		return {
 			destroy() {
-				document.removeEventListener('click', handleClick, true);
+				document.removeEventListener('click', outside, true);
+				window.removeEventListener('keydown', escape);
+				window.removeEventListener('scroll', reposition, true);
+				window.removeEventListener('resize', reposition);
+			}
+		};
+	}
+
+	function selectorDismiss(node: HTMLElement) {
+		// Bubble phase: the button that toggles the selector stops propagation.
+		const outside = (event: MouseEvent) => {
+			if (!node.contains(event.target as Node)) showPlaylistSelector = false;
+		};
+		const escape = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') showPlaylistSelector = false;
+		};
+		document.addEventListener('click', outside);
+		window.addEventListener('keydown', escape);
+		return {
+			destroy() {
+				document.removeEventListener('click', outside);
+				window.removeEventListener('keydown', escape);
 			}
 		};
 	}
 
 
-	$: isFavorite = $library.favorites.some((f) => f.id === item.identifier);
-	$: playlists = Object.values($library.playlists).sort((a, b) => b.updated - a.updated);
+	$: isFavorite = $favoriteIds.has(item.identifier);
+	$: playlists = showPlaylistSelector
+		? Object.values($library.playlists).sort((a, b) => b.updated - a.updated)
+		: [];
 	$: isFW = isFunkwhaleTrack(item.identifier);
 	$: isWD = item.identifier.startsWith('wd:');
 	// An Internet Archive item holding possibly several tracks.
@@ -240,6 +272,7 @@
 		// a batched search hit), not something that can be played, queued or
 		// downloaded. Treat it as absent so it gets resolved properly.
 		if (tracks.length > 0 && tracks.every((t) => t.streamUrl)) return tracks;
+		const requested = item;
 		isFetching = true;
 		try {
 			let fetchedTracks: Track[] = [];
@@ -259,11 +292,13 @@
 				const track = await getTrack(item.identifier);
 				if (track) fetchedTracks = [track];
 			}
-			tracks = fetchedTracks;
-			item.tracks = fetchedTracks; // Cache on the item object
-			return tracks;
+			requested.tracks = fetchedTracks; // Cache on the item object
+			// The card may show something else by now; the caller still gets
+			// what it asked for.
+			if (item.identifier === requested.identifier) tracks = fetchedTracks;
+			return fetchedTracks;
 		} finally {
-			isFetching = false;
+			if (item.identifier === requested.identifier) isFetching = false;
 		}
 	}
 
@@ -371,58 +406,7 @@
 		}
 	}
 
-	onMount(() => {
-		const closeOnEscape = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				showPlaylistSelector = false;
-				showActions = false;
-			}
-		};
-
-		const closeOnClickOutside = (e: MouseEvent) => {
-			if (showPlaylistSelector) {
-				const playlistSelector = document.getElementById(`playlist-selector-${item.identifier}`);
-				if (playlistSelector && !playlistSelector.contains(e.target as Node)) {
-					showPlaylistSelector = false;
-				}
-			}
-		};
-
-		window.addEventListener('keydown', closeOnEscape);
-		document.addEventListener('click', closeOnClickOutside);
-
-		return () => {
-			window.removeEventListener('keydown', closeOnEscape);
-			document.removeEventListener('click', closeOnClickOutside);
-			// Catch-all cleanup for the scroll/resize handlers in case the
-			// component unmounts while the overflow menu is still open.
-			if (scrollResizeHandler) {
-				window.removeEventListener('scroll', scrollResizeHandler, true);
-				window.removeEventListener('resize', scrollResizeHandler);
-				scrollResizeHandler = null;
-			}
-		};
-	});
-
-	// Track scroll/resize handler for cleanup
-	let scrollResizeHandler: (() => void) | null = null;
-
-	// Reposition menu on scroll/resize when open
-	$: {
-		if (showActions && actionsMenu) {
-			scrollResizeHandler = () => positionActionsMenu();
-			window.addEventListener('scroll', scrollResizeHandler, true);
-			window.addEventListener('resize', scrollResizeHandler);
-		} else if (scrollResizeHandler) {
-			// Cleanup when showActions becomes false
-			window.removeEventListener('scroll', scrollResizeHandler, true);
-			window.removeEventListener('resize', scrollResizeHandler);
-			scrollResizeHandler = null;
-		}
-	}
 </script>
-
-<svelte:window bind:innerWidth={windowWidth} />
 
 <!-- Tile keeps the card: a cover, a title and actions genuinely are one
      object, and the surface is what separates it from its neighbours in a
@@ -434,6 +418,7 @@
      visually attached to it. -->
 <div
 	class="transition-colors duration-200 cursor-pointer group"
+	class:offscreen-row={layout === 'list' && !showPlaylistSelector}
 	class:card={layout === 'tile'}
 	class:bg-base-200={layout === 'tile'}
 	class:hover:bg-base-300={layout === 'tile'}
@@ -582,7 +567,7 @@
 						<div
 							use:portal
 							bind:this={actionsMenu}
-							use:clickOutside
+							use:actionsDismiss
 							class="fixed z-popover"
 						>
 							<ul
@@ -635,7 +620,7 @@
 
 					{#if showPlaylistSelector}
 						<div
-							id="playlist-selector-{item.identifier}"
+							use:selectorDismiss
 							class="absolute bottom-full right-0 mb-2 w-48 bg-base-100 rounded-lg shadow-2xl z-popover border border-base-content/10 max-h-60 overflow-y-auto"
 						>
 							<h3 class="text-xs font-bold p-2 text-base-content/70">{$_('components.audioCard.addToPlaylistHeader')}</h3>
@@ -661,6 +646,13 @@
 </div>
 
 <style>
+	/* Rows scrolled out of view skip layout and paint. Dropped while the
+	   playlist selector is open, because containment would clip it. */
+	.offscreen-row {
+		content-visibility: auto;
+		contain-intrinsic-size: auto 72px;
+	}
+
 	/* Reserve consistent space for 2-line titles (Change 2): prevents grid jitter
 	   when some titles are short and others wrap. */
 	.card-title-clamp {

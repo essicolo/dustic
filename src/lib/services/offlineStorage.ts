@@ -402,10 +402,11 @@ class OfflineStorage {
 		return removed;
 	}
 
-	async getStorageInfo(): Promise<StorageInfo> {
+	/** Pass `known` when the caller has just read the tracks. */
+	async getStorageInfo(known?: OfflineTrack[]): Promise<StorageInfo> {
 		if (!browser) return { used: 0, quota: 0, appUsage: 0, tracks: 0, persisted: null };
 
-		const tracks = await this.getAllTracks();
+		const tracks = known ?? (await this.getAllTracks());
 		const used = tracks.reduce((sum, t) => sum + (t.fileSize || 0), 0);
 		let quota = 0;
 		let appUsage = 0;

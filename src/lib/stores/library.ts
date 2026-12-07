@@ -1,6 +1,6 @@
 // Library store - favorites and playlists
 
-import { writable, get } from 'svelte/store';
+import { writable, derived, get } from 'svelte/store';
 import type { Playlist, FavoriteEntry, FavoriteType, FolderRef } from '$lib/types';
 import { loadFromStorageSync, loadFromStorage, getCachedProfile, scheduleAutoSave } from '$lib/services/persistence';
 import { STORAGE_SCHEMA_VERSION } from '$lib/services/profileNormalize';
@@ -280,3 +280,6 @@ function createLibraryStore() {
 }
 
 export const library = createLibraryStore();
+
+/** Favorite ids, for constant-time lookups from long lists. */
+export const favoriteIds = derived(library, ($library) => new Set($library.favorites.map((f) => f.id)));

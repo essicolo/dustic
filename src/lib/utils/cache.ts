@@ -125,8 +125,11 @@ if (typeof window !== 'undefined') {
 	setInterval(() => cache.cleanup(), 5 * 60 * 1000);
 }
 
+const inFlight = new Map<string, Promise<unknown>>();
+
 /**
- * Helper to wrap async functions with caching
+ * Helper to wrap async functions with caching. Concurrent calls for the same
+ * key share one request.
  */
 export async function withCache<T>(
 	key: string,
@@ -139,8 +142,21 @@ export async function withCache<T>(
 		return cached;
 	}
 
-	// Fetch fresh data
-	const data = await fetchFn();
-	cache.set(key, data, ttl);
-	return data;
+	const running = inFlight.get(key) as Promise<T> | undefined;
+	if (running) {
+		return running.catch((error) => {
+			// Whoever started it gave up; that is no answer for this caller.
+			if (error?.name === 'AbortError') return withCache(key, fetchFn, ttl);
+			throw error;
+		});
+	}
+
+	const request: Promise<T> = fetchFn()
+		.then((data) => {
+			cache.set(key, data, ttl);
+			return data;
+		})
+		.finally(() => inFlight.delete(key));
+	inFlight.set(key, request);
+	return request;
 }

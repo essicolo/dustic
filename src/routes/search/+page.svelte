@@ -106,12 +106,16 @@
 	// order: a slow response from an older query must never overwrite
 	// the results of a newer one.
 	let searchSeq = 0;
+	let inFlight: AbortController | null = null;
 
 	async function handleSearch() {
 		// An explicit search supersedes any pending debounced one — without
 		// this, Enter mid-debounce fires the same search twice.
 		debouncedSearch.cancel();
 		const seq = ++searchSeq;
+		// Stop paying for the answer to a query nobody is waiting for.
+		inFlight?.abort();
+		inFlight = new AbortController();
 
 		const hasFilters = selectedContentType || selectedTag;
 		if (!searchQuery.trim() && !hasFilters) {
@@ -168,6 +172,7 @@
 
 		try {
 			const result = await searchAPI(params, {
+				signal: inFlight.signal,
 				// Internet Archive answers in a few hundred milliseconds;
 				// a FunkWhale instance can take two seconds and usually adds
 				// nothing. Show the archive's rows straight away and let the
@@ -220,7 +225,10 @@
 
 	// A search still queued when the user navigates away would fire against
 	// the next page and syncUrl() would graft ?q= onto it.
-	onDestroy(() => debouncedSearch.cancel());
+	onDestroy(() => {
+		debouncedSearch.cancel();
+		inFlight?.abort();
+	});
 
 	/** Keep URL in sync with current search state so the $page watcher doesn't reset stale params */
 	function syncUrl() {
@@ -559,7 +567,7 @@
 		</div>
 	{:else if results.length > 0}
 		<div class="divide-y divide-base-300 border-y border-base-300 mb-6">
-			{#each results as item}
+			{#each results as item (item.identifier)}
 				<AudioCard item={item} type="album" layout="list" />
 			{/each}
 		</div>

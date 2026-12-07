@@ -91,6 +91,14 @@ export interface UnifiedSearchOptions {
 	 * nothing to show early.
 	 */
 	onPartial?: (result: SearchResult) => void;
+	/** Cancels the requests of a search that has been superseded. */
+	signal?: AbortSignal;
+}
+
+/** The results list is keyed by identifier, so a repeat would break it. */
+function unique(items: Track[]): Track[] {
+	const seen = new Set<string>();
+	return items.filter((t) => !seen.has(t.identifier) && !!seen.add(t.identifier));
 }
 
 /**
@@ -115,15 +123,15 @@ export async function unifiedSearch(
 	}
 
 	// Search enabled sources in parallel
-	const iaPromise = enableIA ? iaSearch(enriched) : null;
-	const fwPromise = enableFW ? fwSearch(fwParams) : null;
+	const iaPromise = enableIA ? iaSearch(enriched, options.signal) : null;
+	const fwPromise = enableFW ? fwSearch(fwParams, options.signal) : null;
 
 	// Hand the archive's results to the caller the moment they land, rather
 	// than holding them until the slower source finishes.
 	if (options.onPartial && iaPromise && fwPromise) {
 		iaPromise
 			.then((early) => {
-				const items = unavailableItems.filter(early.items);
+				const items = unique(unavailableItems.filter(early.items));
 				if (items.length === 0) return;
 				const pageSize = params.pageSize || 50;
 				options.onPartial!({
@@ -147,6 +155,7 @@ export async function unifiedSearch(
 	const settled = await Promise.allSettled(
 		promises.filter((p): p is Promise<SearchResult> => p !== null)
 	);
+	options.signal?.throwIfAborted();
 
 	// Map results back based on which sources were enabled
 	let iaSettled: PromiseSettledResult<SearchResult> | undefined;
@@ -203,7 +212,7 @@ export async function unifiedSearch(
 	// search index outlives removed items, so a dead item keeps returning a
 	// healthy-looking document (formats, byte size, download count) until
 	// someone presses play. See stores/unavailable.ts.
-	const items = unavailableItems.filter(merged);
+	const items = unique(unavailableItems.filter(merged));
 
 	const pageSize = params.pageSize || 50;
 	return {

@@ -250,7 +250,6 @@
 							type="track"
 							layout="list"
 							compact={true}
-							actionsLayout="collapsed"
 							showRemoveFromQueue={true}
 							inQueue={true}
 							queueIndex={index}

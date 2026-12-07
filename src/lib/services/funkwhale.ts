@@ -324,7 +324,8 @@ export async function searchInstance(
 	instanceUrl: string,
 	query: string,
 	pageSize: number = 20,
-	page: number = 1
+	page: number = 1,
+	signal?: AbortSignal
 ): Promise<{ tracks: Track[]; total: number }> {
 	const baseUrl = normalizeUrl(instanceUrl);
 	const cleanedQuery = cleanQueryForFW(query);
@@ -349,7 +350,7 @@ export async function searchInstance(
 		const data: FWPaginatedResponse<FWTrack> = await withCache(
 			`fw:search:${url}`,
 			async () => {
-				const response = await fetchWithRetry(url, {}, { maxAttempts: 2 });
+				const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
 				return response.json();
 			},
 			3 * 60 * 1000
@@ -370,7 +371,7 @@ export async function searchInstance(
 		devLog(`[FW] Found ${tracks.length} playable tracks on ${baseUrl} (total: ${total} est. of ${data.count})`);
 		return { tracks, total };
 	} catch (error: any) {
-		console.warn(`[FW] Search failed on ${baseUrl}:`, error?.message || error);
+		if (!signal?.aborted) console.warn(`[FW] Search failed on ${baseUrl}:`, error?.message || error);
 		// Rethrow so search() can tell "instance unreachable" apart from
 		// "instance reachable but empty" — it still tolerates partial
 		// failures via allSettled.
@@ -381,7 +382,7 @@ export async function searchInstance(
 /**
  * Search all enabled FunkWhale instances in parallel
  */
-export async function search(params: SearchParams): Promise<SearchResult> {
+export async function search(params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {
 	const instances = getInstances();
 	if (instances.length === 0) {
 		return { items: [], total: 0, page: params.page || 1, pageSize: params.pageSize || 20 };
@@ -392,8 +393,9 @@ export async function search(params: SearchParams): Promise<SearchResult> {
 
 	// Search all instances in parallel
 	const results = await Promise.allSettled(
-		instances.map((instance) => searchInstance(instance.url, params.query, pageSize, page))
+		instances.map((instance) => searchInstance(instance.url, params.query, pageSize, page, signal))
 	);
+	signal?.throwIfAborted();
 
 	// Merge results from all instances
 	const allTracks: Track[] = [];

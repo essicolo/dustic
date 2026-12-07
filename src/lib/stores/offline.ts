@@ -301,7 +301,7 @@ function createOfflineStore() {
 					}
 				}
 				const tracks = await offlineStorage.getAllTracks();
-				const info = await offlineStorage.getStorageInfo();
+				const info = await offlineStorage.getStorageInfo(tracks);
 				update((state) => ({
 					...state,
 					offlineTracks: tracks,

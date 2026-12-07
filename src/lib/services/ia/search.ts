@@ -32,12 +32,15 @@ import {
 	SEARCH_FIELDS
 } from './query';
 
-async function resolveIdentifier(identifier: string): Promise<SearchResult | null> {
+async function resolveIdentifier(
+	identifier: string,
+	signal?: AbortSignal
+): Promise<SearchResult | null> {
 	const url = `${IA_METADATA_URL}/${identifier}`;
 	devLog(`[IA] Trying direct metadata lookup: ${identifier}`);
 
 	try {
-		const response = await fetchWithRetry(url, {}, { maxAttempts: 2 });
+		const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
 		const rawData = await response.json();
 
 		// Check for dark/private items
@@ -102,7 +105,11 @@ async function resolveIdentifier(identifier: string): Promise<SearchResult | nul
  * Catches items that text search misses (e.g., identifiers with dots)
  * Tries exact match first, then wildcard if no results
  */
-async function searchByIdentifier(identifier: string, useWildcard = false): Promise<SearchResult | null> {
+async function searchByIdentifier(
+	identifier: string,
+	useWildcard = false,
+	signal?: AbortSignal
+): Promise<SearchResult | null> {
 	// For exact search, use the identifier as-is
 	// For wildcard search, add * at the end to catch variants (e.g., dmst2004-10-13*)
 	const q = useWildcard ? `identifier:${identifier}*` : `identifier:${identifier}`;
@@ -119,7 +126,7 @@ async function searchByIdentifier(identifier: string, useWildcard = false): Prom
 	devLog(`[IA] Trying identifier field search${useWildcard ? ' (wildcard)' : ''}: ${q}`);
 
 	try {
-		const response = await fetchWithRetry(url, {}, { maxAttempts: 2 });
+		const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
 		const rawData = await response.json();
 		const data = IASearchResponseSchema.parse(rawData);
 
@@ -127,7 +134,7 @@ async function searchByIdentifier(identifier: string, useWildcard = false): Prom
 			// If exact match failed and we haven't tried wildcard yet, try it
 			if (!useWildcard) {
 				devLog(`[IA] No exact match, trying wildcard search`);
-				return searchByIdentifier(identifier, true);
+				return searchByIdentifier(identifier, true, signal);
 			}
 			devLog(`[IA] No results for identifier field search: ${identifier}`);
 			return null;
@@ -254,13 +261,18 @@ function extractPotentialIdentifier(title: string): string | null {
  * 5. Text search without format filters (if no results)
  * 6. Creator + date search (for concerts)
  */
-export async function smartSearch(params: SearchParams): Promise<SearchResult> {
+export async function smartSearch(
+	params: SearchParams,
+	signal?: AbortSignal
+): Promise<SearchResult> {
 	const cleaned = cleanSearchInput(params.query);
 
 	// Strategy 1 & 2: If the input looks like an identifier, try direct resolution first
 	if (looksLikeIdentifier(cleaned)) {
 		// 1. Try direct metadata API lookup
-		const directResult = await resolveIdentifier(cleaned);
+		const directResult = await resolveIdentifier(cleaned, signal);
+		// The strategies swallow their errors, so check between them.
+		signal?.throwIfAborted();
 		if (directResult) {
 			if (directResult.error || directResult.items.length > 0) {
 				return directResult;
@@ -268,7 +280,8 @@ export async function smartSearch(params: SearchParams): Promise<SearchResult> {
 		}
 
 		// 2. Try searching by identifier field (catches partial matches)
-		const idSearchResult = await searchByIdentifier(cleaned);
+		const idSearchResult = await searchByIdentifier(cleaned, false, signal);
+		signal?.throwIfAborted();
 		if (idSearchResult && idSearchResult.items.length > 0) {
 			return idSearchResult;
 		}
@@ -280,14 +293,15 @@ export async function smartSearch(params: SearchParams): Promise<SearchResult> {
 	const potentialId = extractPotentialIdentifier(cleaned);
 	if (potentialId) {
 		devLog(`[IA] Extracted potential identifier: ${potentialId}`);
-		const idResult = await searchByIdentifier(potentialId);
+		const idResult = await searchByIdentifier(potentialId, false, signal);
+		signal?.throwIfAborted();
 		if (idResult && idResult.items.length > 0) {
 			return idResult;
 		}
 	}
 
 	// Strategy 4: Regular text search with format filters
-	const textResult = await search({ ...params, query: cleaned });
+	const textResult = await search({ ...params, query: cleaned }, signal);
 	if (textResult.items.length > 0) {
 		return textResult;
 	}
@@ -303,7 +317,8 @@ export async function smartSearch(params: SearchParams): Promise<SearchResult> {
 	// than cancelled, a user typing (or backspacing over) a query produced a
 	// full extra request per intermediate fragment. Run it only when it is
 	// actually needed.
-	const noFilterResult = await searchWithoutFormatFilter({ ...params, query: cleaned });
+	const noFilterResult = await searchWithoutFormatFilter({ ...params, query: cleaned }, signal);
+	signal?.throwIfAborted();
 	if (noFilterResult.items.length > 0) {
 		return noFilterResult;
 	}
@@ -315,7 +330,8 @@ export async function smartSearch(params: SearchParams): Promise<SearchResult> {
 	if (concertMatch) {
 		const artist = concertMatch[1].trim();
 		const date = concertMatch[2];
-		const creatorDateResult = await searchByCreatorAndDate(artist, date);
+		const creatorDateResult = await searchByCreatorAndDate(artist, date, signal);
+		signal?.throwIfAborted();
 		if (creatorDateResult && creatorDateResult.items.length > 0) {
 			return creatorDateResult;
 		}
@@ -329,7 +345,10 @@ export async function smartSearch(params: SearchParams): Promise<SearchResult> {
 /**
  * Search without format filters (more permissive, catches edge cases)
  */
-async function searchWithoutFormatFilter(params: SearchParams): Promise<SearchResult> {
+async function searchWithoutFormatFilter(
+	params: SearchParams,
+	signal?: AbortSignal
+): Promise<SearchResult> {
 	const {
 		query,
 		collection = [],
@@ -380,7 +399,7 @@ async function searchWithoutFormatFilter(params: SearchParams): Promise<SearchRe
 		const data = await withCache(
 			`search:nofilter:${url}`,
 			async () => {
-				const response = await fetchWithRetry(url, {}, { maxAttempts: 2 });
+				const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
 				const rawData = await response.json();
 				return IASearchResponseSchema.parse(rawData);
 			},
@@ -418,7 +437,11 @@ async function searchWithoutFormatFilter(params: SearchParams): Promise<SearchRe
 /**
  * Search by creator (artist) and date for concert recordings
  */
-async function searchByCreatorAndDate(creator: string, date: string): Promise<SearchResult | null> {
+async function searchByCreatorAndDate(
+	creator: string,
+	date: string,
+	signal?: AbortSignal
+): Promise<SearchResult | null> {
 	const q = `creator:"${creator}" AND date:${date} AND mediatype:audio`;
 	const urlParams = new URLSearchParams({
 		q,
@@ -432,7 +455,7 @@ async function searchByCreatorAndDate(creator: string, date: string): Promise<Se
 	devLog(`[IA] Trying creator+date search: ${q}`);
 
 	try {
-		const response = await fetchWithRetry(url, {}, { maxAttempts: 2 });
+		const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
 		const rawData = await response.json();
 		const data = IASearchResponseSchema.parse(rawData);
 
@@ -529,7 +552,11 @@ function buildSearchFilters(params: SearchParams): string {
  * band. So the ranking the API will not do is done here instead, by running
  * the precise query alongside the broad one and putting its hits first.
  */
-async function searchExactMatches(params: SearchParams, limit = 12): Promise<Track[]> {
+async function searchExactMatches(
+	params: SearchParams,
+	signal?: AbortSignal,
+	limit = 12
+): Promise<Track[]> {
 	const phrase = params.query.trim();
 	if (!phrase || !isPlainTextQuery(phrase)) return [];
 
@@ -547,7 +574,7 @@ async function searchExactMatches(params: SearchParams, limit = 12): Promise<Tra
 		const data = await withCache(
 			`search:exact:${url}`,
 			async () => {
-				const response = await fetchWithRetry(url, {}, { maxAttempts: 2 });
+				const response = await fetchWithRetry(url, { signal }, { maxAttempts: 2 });
 				return IASearchResponseSchema.parse(await response.json());
 			},
 			3 * 60 * 1000
@@ -561,7 +588,7 @@ async function searchExactMatches(params: SearchParams, limit = 12): Promise<Tra
 	}
 }
 
-export async function search(params: SearchParams): Promise<SearchResult> {
+export async function search(params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {
 	const {
 		query,
 		sort = 'relevance',
@@ -609,14 +636,14 @@ export async function search(params: SearchParams): Promise<SearchResult> {
 	// and under an explicit date/downloads sort the user has asked for a
 	// different order than "best match".
 	const wantsExactPass = page === 1 && sort === 'relevance' && !!query?.trim();
-	const exactPromise = wantsExactPass ? searchExactMatches(params) : Promise.resolve([]);
+	const exactPromise = wantsExactPass ? searchExactMatches(params, signal) : Promise.resolve([]);
 
 	try {
 		// Use cache and retry logic for search with Zod validation
 		const data = await withCache(
 			`search:${url}`,
 			async () => {
-				const response = await fetchWithRetry(url, {}, { maxAttempts: 3 });
+				const response = await fetchWithRetry(url, { signal }, { maxAttempts: 3 });
 				const rawData = await response.json();
 				return IASearchResponseSchema.parse(rawData); // Validate with Zod
 			},
@@ -643,6 +670,7 @@ export async function search(params: SearchParams): Promise<SearchResult> {
 			pageSize
 		};
 	} catch (error: any) {
+		if (signal?.aborted) throw signal.reason;
 		console.error('Search error:', error);
 
 		// Provide specific error messages

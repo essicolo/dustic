@@ -22,6 +22,8 @@ import { IASearchResponseSchema, IAMetadataResponseSchema } from '$lib/schemas/a
 import type { IAMetadataResponse } from '$lib/schemas/archive';
 import { requestDeduplicator } from '$lib/utils/requestDeduplication';
 import { devLog } from '$lib/utils/logger';
+import { remember } from '../searchIndex';
+import { rankablePhrase, searchRanked } from './ranked';
 import {
 	cleanSearchInput,
 	docToTrack,
@@ -140,25 +142,7 @@ async function searchByIdentifier(
 			return null;
 		}
 
-		const items: Track[] = data.response.docs.map((doc) => ({
-			identifier: doc.identifier,
-			filename: '',
-			title: Array.isArray(doc.title) ? doc.title[0] : (doc.title || 'Untitled'),
-			artist: Array.isArray(doc.creator)
-				? doc.creator[0]
-				: doc.creator || 'Unknown Artist',
-			date: doc.date,
-			collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-			genre: Array.isArray(doc.subject)
-				? doc.subject
-				: doc.subject
-					? [doc.subject]
-					: undefined,
-			format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-			streamUrl: '',
-			thumbnailUrl: getThumbnailUrl(doc.identifier),
-			metadata: doc
-		}));
+		const items: Track[] = data.response.docs.map(docToTrack);
 
 		devLog(`[IA] Identifier field search found ${items.length} result(s)`);
 		return { items, total: data.response.numFound, page: 1, pageSize: 10 };
@@ -207,23 +191,12 @@ export async function fetchItemsByIdentifiers(identifiers: string[]): Promise<Ma
 			);
 
 			for (const doc of data.response.docs) {
-				found.set(doc.identifier, {
-					identifier: doc.identifier,
-					filename: '',
-					title: Array.isArray(doc.title) ? doc.title[0] : doc.title || 'Untitled',
-					artist: Array.isArray(doc.creator) ? doc.creator[0] : doc.creator || 'Unknown Artist',
-					date: doc.date,
-					collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-					genre: Array.isArray(doc.subject) ? doc.subject : doc.subject ? [doc.subject] : undefined,
-					format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-					streamUrl: '',
-					thumbnailUrl: getThumbnailUrl(doc.identifier),
-					metadata: doc
-				});
+				found.set(doc.identifier, docToTrack(doc));
 			}
 		})
 	);
 
+	void remember([...found.values()]);
 	return found;
 }
 
@@ -253,20 +226,12 @@ function extractPotentialIdentifier(title: string): string | null {
 }
 
 /**
- * Smart search: tries multiple strategies to find items
- * 1. Direct identifier lookup (if looks like identifier)
- * 2. Identifier field search (if looks like identifier)
- * 3. Extract potential identifier from concert title pattern
- * 4. Regular text search with filters
- * 5. Text search without format filters (if no results)
- * 6. Creator + date search (for concerts)
+ * Direct lookups for input that looks like an identifier or a concert title.
  */
-export async function smartSearch(
-	params: SearchParams,
+async function findByIdentifier(
+	cleaned: string,
 	signal?: AbortSignal
-): Promise<SearchResult> {
-	const cleaned = cleanSearchInput(params.query);
-
+): Promise<SearchResult | null> {
 	// Strategy 1 & 2: If the input looks like an identifier, try direct resolution first
 	if (looksLikeIdentifier(cleaned)) {
 		// 1. Try direct metadata API lookup
@@ -300,8 +265,50 @@ export async function smartSearch(
 		}
 	}
 
-	// Strategy 4: Regular text search with format filters
-	const textResult = await search({ ...params, query: cleaned }, signal);
+	return null;
+}
+
+/**
+ * Smart search: tries multiple strategies to find items
+ * 1. Direct identifier lookup (if looks like identifier)
+ * 2. Identifier field search (if looks like identifier)
+ * 3. Extract potential identifier from concert title pattern
+ * 4. Regular text search with filters
+ * 5. Text search without format filters (if no results)
+ * 6. Creator + date search (for concerts)
+ */
+export async function smartSearch(
+	params: SearchParams,
+	signal?: AbortSignal,
+	onProgress?: (items: Track[]) => void
+): Promise<SearchResult> {
+	signal?.throwIfAborted();
+	const cleaned = cleanSearchInput(params.query);
+
+	// Strategy 4, the text search, starts at once: an identifier lookup that
+	// misses must not delay it. It is cancelled if a lookup hits.
+	const textController = new AbortController();
+	const cancelText = () => textController.abort(signal?.reason);
+	signal?.addEventListener('abort', cancelText, { once: true });
+	// Rows are held back while a lookup might still replace them.
+	let lookupMissed = false;
+	let early: Track[] | null = null;
+	const textSearch = search({ ...params, query: cleaned }, textController.signal, (items) => {
+		early = items;
+		if (lookupMissed) onProgress?.(items);
+	});
+	textSearch.catch(() => {}); // observed below, if it is still wanted
+
+	// Strategies 1-3: the input names a particular item.
+	const named = await findByIdentifier(cleaned, signal);
+	if (named) {
+		cancelText();
+		return named;
+	}
+
+	lookupMissed = true;
+	if (early) onProgress?.(early);
+	const textResult = await textSearch;
 	if (textResult.items.length > 0) {
 		return textResult;
 	}
@@ -406,25 +413,7 @@ async function searchWithoutFormatFilter(
 			3 * 60 * 1000
 		);
 
-		const items: Track[] = data.response.docs.map((doc) => ({
-			identifier: doc.identifier,
-			filename: '',
-			title: Array.isArray(doc.title) ? doc.title[0] : (doc.title || 'Untitled'),
-			artist: Array.isArray(doc.creator)
-				? doc.creator[0]
-				: doc.creator || 'Unknown Artist',
-			date: doc.date,
-			collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-			genre: Array.isArray(doc.subject)
-				? doc.subject
-				: doc.subject
-					? [doc.subject]
-					: undefined,
-			format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-			streamUrl: '',
-			thumbnailUrl: getThumbnailUrl(doc.identifier),
-			metadata: doc
-		}));
+		const items: Track[] = data.response.docs.map(docToTrack);
 
 		devLog(`[IA Search NoFilter] Found ${items.length} results`);
 		return { items, total: data.response.numFound, page, pageSize };
@@ -463,25 +452,7 @@ async function searchByCreatorAndDate(
 			return null;
 		}
 
-		const items: Track[] = data.response.docs.map((doc) => ({
-			identifier: doc.identifier,
-			filename: '',
-			title: Array.isArray(doc.title) ? doc.title[0] : (doc.title || 'Untitled'),
-			artist: Array.isArray(doc.creator)
-				? doc.creator[0]
-				: doc.creator || 'Unknown Artist',
-			date: doc.date,
-			collection: Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [],
-			genre: Array.isArray(doc.subject)
-				? doc.subject
-				: doc.subject
-					? [doc.subject]
-					: undefined,
-			format: Array.isArray(doc.format) ? doc.format[0] : doc.format || 'mp3',
-			streamUrl: '',
-			thumbnailUrl: getThumbnailUrl(doc.identifier),
-			metadata: doc
-		}));
+		const items: Track[] = data.response.docs.map(docToTrack);
 
 		devLog(`[IA] Creator+date search found ${items.length} result(s)`);
 		return { items, total: data.response.numFound, page: 1, pageSize: 10 };
@@ -588,7 +559,41 @@ async function searchExactMatches(
 	}
 }
 
-export async function search(params: SearchParams, signal?: AbortSignal): Promise<SearchResult> {
+/** Say what went wrong in words a listener can act on. */
+function describeSearchError(error: any): Error {
+	if (error.status === 429) {
+		return new Error('Too many requests. Please wait a moment and try again.');
+	} else if (error.status === 503 || error.status === 504) {
+		return new Error('Internet Archive is experiencing high load. Please try again in a moment.');
+	} else if (error.status >= 500) {
+		return new Error('Internet Archive is experiencing issues. Please try again later.');
+	} else if (error.message?.includes('fetch') || error.message?.includes('network')) {
+		return new Error('Network error. Please check your internet connection.');
+	} else if (error.message?.includes('timeout')) {
+		return new Error('Request timed out. Internet Archive may be slow. Please try again.');
+	}
+	return new Error('Failed to search Internet Archive. The service may be temporarily unavailable.');
+}
+
+export async function search(
+	params: SearchParams,
+	signal?: AbortSignal,
+	onProgress?: (items: Track[]) => void
+): Promise<SearchResult> {
+	// An explicit date or popularity sort asks for that order instead.
+	if (params.ranked && (params.sort ?? 'relevance') === 'relevance') {
+		const phrase = rankablePhrase(params.query ?? '');
+		if (phrase) {
+			try {
+				return await searchRanked(params, phrase, buildSearchFilters(params), signal, onProgress);
+			} catch (error) {
+				if (signal?.aborted) throw signal.reason;
+				console.error('Search error:', error);
+				throw describeSearchError(error);
+			}
+		}
+	}
+
 	const {
 		query,
 		sort = 'relevance',
@@ -673,20 +678,7 @@ export async function search(params: SearchParams, signal?: AbortSignal): Promis
 		if (signal?.aborted) throw signal.reason;
 		console.error('Search error:', error);
 
-		// Provide specific error messages
-		if (error.status === 429) {
-			throw new Error('Too many requests. Please wait a moment and try again.');
-		} else if (error.status === 503 || error.status === 504) {
-			throw new Error('Internet Archive is experiencing high load. Please try again in a moment.');
-		} else if (error.status >= 500) {
-			throw new Error('Internet Archive is experiencing issues. Please try again later.');
-		} else if (error.message?.includes('fetch') || error.message?.includes('network')) {
-			throw new Error('Network error. Please check your internet connection.');
-		} else if (error.message?.includes('timeout')) {
-			throw new Error('Request timed out. Internet Archive may be slow. Please try again.');
-		}
-
-		throw new Error('Failed to search Internet Archive. The service may be temporarily unavailable.');
+		throw describeSearchError(error);
 	}
 }
 

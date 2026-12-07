@@ -8,6 +8,8 @@ import { settings } from '$lib/stores/settings';
 import { unavailableItems } from '$lib/stores/unavailable';
 import { CONTENT_TYPES } from '$lib/utils/constants';
 import { withCache } from '$lib/utils/cache';
+import { matchScore } from '$lib/utils/textMatch';
+import { remember } from './searchIndex';
 
 interface EnrichedParams {
 	params: SearchParams;
@@ -123,7 +125,20 @@ export async function unifiedSearch(
 	}
 
 	// Search enabled sources in parallel
-	const iaPromise = enableIA ? iaSearch(enriched, options.signal) : null;
+	const iaPromise = enableIA
+		? iaSearch(enriched, options.signal, (found) => {
+				const items = unique(unavailableItems.filter(found));
+				// The total is not known yet.
+				if (items.length === 0) return;
+				options.onPartial?.({
+					items,
+					total: 0,
+					page: params.page || 1,
+					pageSize: params.pageSize || 50,
+					pageCount: 0
+				});
+			})
+		: null;
 	const fwPromise = enableFW ? fwSearch(fwParams, options.signal) : null;
 
 	// Hand the archive's results to the caller the moment they land, rather
@@ -195,16 +210,32 @@ export async function unifiedSearch(
 		error = reason instanceof Error ? reason.message : String(reason);
 	}
 
-	// Interleave results: alternate IA and FW tracks so both sources are visible
-	const merged: typeof iaItems = [];
-	let ia = 0, fw = 0;
-	while (ia < iaItems.length || fw < fwItems.length) {
-		// Add a few IA results, then a FW result (roughly 3:1 ratio)
-		for (let i = 0; i < 3 && ia < iaItems.length; i++) {
-			merged.push(iaItems[ia++]);
-		}
-		if (fw < fwItems.length) {
-			merged.push(fwItems[fw++]);
+	let merged: typeof iaItems = [];
+	const words = params.query?.trim() ?? '';
+	if (params.ranked && words) {
+		// The archive's order is the ranking (see ia/ranked.ts), and FunkWhale's
+		// answers cannot be compared with it. Recordings by the artist typed go
+		// first; its other hits, matching names before the rest, go after.
+		const byArtist = (t: Track) => matchScore(words, t.artist) > 0;
+		const named = (t: Track) => matchScore(words, t.title, t.artist) > 0;
+		const others = fwItems.filter((t) => !byArtist(t));
+		merged = [
+			...iaItems.filter(byArtist),
+			...fwItems.filter(byArtist),
+			...iaItems.filter((t) => !byArtist(t)),
+			...others.filter(named),
+			...others.filter((t) => !named(t))
+		];
+	} else {
+		// Browsing: a few IA results, then a FW one, so both sources are visible.
+		let ia = 0, fw = 0;
+		while (ia < iaItems.length || fw < fwItems.length) {
+			for (let i = 0; i < 3 && ia < iaItems.length; i++) {
+				merged.push(iaItems[ia++]);
+			}
+			if (fw < fwItems.length) {
+				merged.push(fwItems[fw++]);
+			}
 		}
 	}
 
@@ -234,7 +265,7 @@ export async function unifiedSearch(
  * Results are cached for 30 minutes to avoid refetching on page revisits.
  */
 export async function unifiedGetTrack(identifier: string): Promise<Track | null> {
-	return withCache(
+	const resolve = () => withCache(
 		`track:${identifier}`,
 		async () => {
 			if (isWebDAVTrack(identifier)) {
@@ -252,4 +283,7 @@ export async function unifiedGetTrack(identifier: string): Promise<Track | null>
 		},
 		30 * 60 * 1000 // 30 minutes
 	);
+	const track = await resolve();
+	if (track) void remember([{ ...track, identifier }]);
+	return track;
 }

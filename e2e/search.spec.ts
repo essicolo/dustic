@@ -183,4 +183,22 @@ test.describe('Search Page', () => {
 		await expect(page.getByText('Fast Band Result')).toBeVisible();
 		await expect(page.getByText('Slow Band Result')).not.toBeVisible();
 	});
+
+	test('leaving the box before the answer arrives keeps what was typed', async ({ page }) => {
+		await mockSources(page, async (q) => {
+			if (q.includes('slowband')) await new Promise((r) => setTimeout(r, 4000));
+			return q.includes('firstband') ? [doc('first-1', 'First Band Result')] : [];
+		});
+
+		await page.goto('/search?q=firstband');
+		await expect(page.getByText('First Band Result')).toBeVisible();
+
+		const input = page.locator('input[type="search"]');
+		await input.fill('slowband');
+		await input.press('Enter');
+		// The URL still holds the old query while the new one is in flight.
+		await input.blur();
+		await page.waitForTimeout(500);
+		await expect(input).toHaveValue('slowband');
+	});
 });

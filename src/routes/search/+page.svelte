@@ -9,6 +9,7 @@
 	import type { Track, SearchParams } from '$lib/types';
 	import Icon from '@iconify/svelte';
 	import AudioCard from '$lib/components/AudioCard.svelte';
+	import LocalResults from '$lib/components/LocalResults.svelte';
 	import { offline } from '$lib/stores/offline';
 
 	import { goto } from '$app/navigation';
@@ -39,7 +40,6 @@
 	import { _ } from '$lib/i18n';
 
 	let searchQuery = '';
-	let searchCreator = ''; // Artist/creator filter (from artist click)
 	let selectedContentType = '';
 	let selectedTag = '';
 	let sortBy: 'relevance' | 'date' | 'downloads' = 'relevance';
@@ -70,12 +70,9 @@
 			const tag = urlParams.get('tag');
 			if (ct) selectedContentType = ct;
 			if (tag) selectedTag = tag;
-			if (artist) {
-				searchCreator = artist;
-				searchQuery = artist; // Show artist name in search box
-				handleSearch();
-			} else if (q) {
-				searchQuery = q;
+			// A clicked artist name is an ordinary search for that name.
+			if (artist || q) {
+				searchQuery = (artist || q)!;
 				handleSearch();
 			} else if (ct || tag) {
 				// A bookmarked or shared browse link. Selecting a tab or a
@@ -88,15 +85,24 @@
 		}
 	});
 
-	$: if (browser && initialized && !userIsEditing) {
-		const q = $page.url.searchParams.get('q');
-		const artist = $page.url.searchParams.get('artist');
-		if (artist && artist !== searchCreator) {
-			searchCreator = artist;
+	// Follow the URL when it changes, not whenever the box loses focus: until a
+	// search answers, the URL still holds the previous query and would be
+	// copied back over what was just typed.
+	let followedQuery = browser ? window.location.search : '';
+	$: if (browser && initialized) followUrl($page.url);
+
+	function followUrl(url: URL) {
+		if (url.search === followedQuery) return;
+		followedQuery = url.search;
+		if (userIsEditing) return;
+		const q = url.searchParams.get('q');
+		const artist = url.searchParams.get('artist');
+		if (artist) {
+			// From the first page, even when already searching that name.
 			searchQuery = artist;
+			currentPage = 1;
 			handleSearch();
 		} else if (q && q !== searchQuery) {
-			searchCreator = '';
 			searchQuery = q;
 			handleSearch();
 		}
@@ -106,6 +112,8 @@
 	// order: a slow response from an older query must never overwrite
 	// the results of a newer one.
 	let searchSeq = 0;
+	/** What the last search asked for, apart from the page number. */
+	let lastAsked = '';
 	let inFlight: AbortController | null = null;
 
 	async function handleSearch() {
@@ -113,6 +121,11 @@
 		// this, Enter mid-debounce fires the same search twice.
 		debouncedSearch.cancel();
 		const seq = ++searchSeq;
+		// A different question starts at its first page: page 3 of the previous
+		// one may not exist in this one.
+		const asked = JSON.stringify([searchQuery.trim(), selectedContentType, selectedTag, sortBy]);
+		if (asked !== lastAsked) currentPage = 1;
+		lastAsked = asked;
 		// Stop paying for the answer to a query nobody is waiting for.
 		inFlight?.abort();
 		inFlight = new AbortController();
@@ -157,12 +170,10 @@
 			sort: sortBy,
 			page: currentPage,
 			pageSize,
-			sources: { ia: sourceIA, fw: sourceFW }
+			sources: { ia: sourceIA, fw: sourceFW },
+			ranked: !!searchQuery.trim()
 		};
 
-		if (searchCreator) {
-			params.creator = searchCreator;
-		}
 		if (selectedContentType) {
 			params.contentType = selectedContentType;
 		}
@@ -180,16 +191,22 @@
 				onPartial: (partial) => {
 					if (seq !== searchSeq) return; // a newer search owns the UI now
 					results = partial.items;
-					totalResults = partial.total;
-					pageCount = partial.pageCount ?? Math.ceil(partial.total / pageSize);
+					if (currentPage === 1) {
+						totalResults = partial.total;
+						pageCount = partial.pageCount ?? Math.ceil(partial.total / pageSize);
+					}
 					isSearching = false;
 				}
 			});
 			if (seq !== searchSeq) return; // a newer search owns the UI now
 
 			results = result.items;
-			totalResults = result.total;
-			pageCount = result.pageCount ?? Math.ceil(result.total / pageSize);
+			// The count belongs to the search, not to the page: a source that has
+			// run out by page 2 would otherwise shrink it.
+			if (currentPage === 1) {
+				totalResults = result.total;
+				pageCount = result.pageCount ?? Math.ceil(result.total / pageSize);
+			}
 
 			if (result.error) {
 				error = result.error;
@@ -240,9 +257,7 @@
 		url.searchParams.delete('type');
 		url.searchParams.delete('tag');
 		// Set current state
-		if (searchCreator) {
-			url.searchParams.set('artist', searchCreator);
-		} else if (searchQuery.trim()) {
+		if (searchQuery.trim()) {
 			url.searchParams.set('q', searchQuery.trim());
 		}
 		if (selectedContentType) url.searchParams.set('type', selectedContentType);
@@ -253,7 +268,6 @@
 	function onSearchInput() {
 		isTyping = true;
 		userIsEditing = true;
-		searchCreator = ''; // Clear artist filter when user edits query
 		debouncedSearch();
 	}
 
@@ -555,6 +569,10 @@
 	{/if}
 
 	<!-- Results -->
+	{#if searchQuery.trim()}
+		<LocalResults query={searchQuery} />
+	{/if}
+
 	{#if error}
 		<div class="alert alert-error mb-4">
 			<span>{error}</span>
@@ -566,7 +584,7 @@
 			<span class="loading loading-spinner loading-lg text-primary"></span>
 		</div>
 	{:else if results.length > 0}
-		<div class="divide-y divide-base-300 border-y border-base-300 mb-6">
+		<div class="divide-y divide-base-300 border-y border-base-300 mb-6" data-testid="search-results">
 			{#each results as item (item.identifier)}
 				<AudioCard item={item} type="album" layout="list" />
 			{/each}

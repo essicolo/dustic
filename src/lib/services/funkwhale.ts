@@ -371,6 +371,9 @@ export async function searchInstance(
 		devLog(`[FW] Found ${tracks.length} playable tracks on ${baseUrl} (total: ${total} est. of ${data.count})`);
 		return { tracks, total };
 	} catch (error: any) {
+		// A page past the last one: the instance has nothing more, which is
+		// not the same as being unreachable.
+		if (error?.status === 404 && page > 1) return { tracks: [], total: 0 };
 		if (!signal?.aborted) console.warn(`[FW] Search failed on ${baseUrl}:`, error?.message || error);
 		// Rethrow so search() can tell "instance unreachable" apart from
 		// "instance reachable but empty" — it still tolerates partial

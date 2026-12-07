@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { offline, isOfflineAvailable, downloadCounts, itemIdOf } from '$lib/stores/offline';
+	import {
+		offline,
+		downloadQueue,
+		isOfflineAvailable,
+		downloadCounts,
+		itemIdOf
+	} from '$lib/stores/offline';
 	import { requestRemoveDownload, openDownloadOptions } from '$lib/stores/downloadActions';
 	import { notifications } from '$lib/stores/notifications';
 	import { longpress } from '$lib/actions/longpress';
@@ -31,8 +37,8 @@
 	$: target = { identifier, title: String(title), album };
 
 	$: entries = album
-		? [...$offline.downloadQueue.values()].filter((e) => itemIdOf(e.trackId) === identifier)
-		: [$offline.downloadQueue.get(identifier)].filter((e) => e !== undefined);
+		? [...$downloadQueue.values()].filter((e) => itemIdOf(e.trackId) === identifier)
+		: [$downloadQueue.get(identifier)].filter((e) => e !== undefined);
 	$: pending = entries.filter((e) => e.status === 'queued' || e.status === 'downloading');
 	$: failed = entries.find((e) => e.status === 'error');
 

@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Every file stored on this device, with filtering and bulk removal.
-	import { offline, isInOfflineFolder, sourceOf, type SourceKey } from '$lib/stores/offline';
+	import { offlineRecords, isInOfflineFolder, sourceOf, type SourceKey } from '$lib/stores/offline';
 	import { downloadDialog, requestRemoveDownload, openDownloadOptions } from '$lib/stores/downloadActions';
 	import { library } from '$lib/stores/library';
 	import { player } from '$lib/stores/player';
@@ -22,7 +22,7 @@
 	let loose = $derived(
 		new Set(
 			findOrphanedTracks(
-				$offline.offlineTracks,
+				$offlineRecords,
 				$library.favorites,
 				$library.playlists,
 				$isInOfflineFolder
@@ -37,7 +37,7 @@
 	};
 
 	let visible = $derived(
-		$offline.offlineTracks
+		$offlineRecords
 			.filter((r) => source === 'all' || sourceOf(r.track) === source)
 			.filter((r) => !looseOnly || loose.has(r.track.identifier))
 			.sort(compare[sort])
@@ -75,7 +75,7 @@
 <section id="downloads" class="border-t border-base-300 pt-6" data-testid="downloads-list">
 	<h3 class="text-lg font-semibold mb-3">{$_('downloads.title')}</h3>
 
-	{#if $offline.offlineTracks.length === 0}
+	{#if $offlineRecords.length === 0}
 		<p class="text-sm text-base-content/50 italic">{$_('downloads.empty')}</p>
 	{:else}
 		<div class="flex flex-wrap items-center gap-2 mb-2">

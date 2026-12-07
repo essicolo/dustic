@@ -25,7 +25,7 @@ URL.createObjectURL = vi.fn(() => `blob:test/${++urlCounter}`);
 URL.revokeObjectURL = vi.fn();
 
 const { offlineStorage } = await import('$lib/services/offlineStorage');
-const { offline, downloadCounts, folderId } = await import('$lib/stores/offline');
+const { offline, downloadCounts, downloadQueue, folderId } = await import('$lib/stores/offline');
 const { library } = await import('$lib/stores/library');
 const { settings } = await import('$lib/stores/settings');
 const { notifications } = await import('$lib/stores/notifications');
@@ -74,6 +74,20 @@ describe('downloads and favorites are independent', () => {
 		library.toggleFavorite('a');
 		expect(get(library).favorites).toEqual([]);
 		expect(await stored()).toEqual(['a']);
+	});
+});
+
+describe('download progress', () => {
+	it('does not make the list of downloads recompute', async () => {
+		let notified = 0;
+		const unsubscribe = downloadCounts.subscribe(() => notified++);
+		vi.stubGlobal('fetch', vi.fn(hangingFetch));
+		const job = offline.downloadTrack(track('a'));
+		await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+		offline.cancelDownload('a');
+		await job;
+		unsubscribe();
+		expect(notified).toBe(1); // the initial value only
 	});
 });
 
@@ -137,7 +151,7 @@ describe('cancelling', () => {
 
 		expect(await job).toEqual({ ok: 0, failed: 0, skipped: 3 });
 		expect(fetch).toHaveBeenCalledTimes(2); // no proxy retry, nothing dequeued
-		expect(get(offline).downloadQueue.size).toBe(0);
+		expect(get(downloadQueue).size).toBe(0);
 		expect(await stored()).toEqual([]);
 
 		// The slots were freed.

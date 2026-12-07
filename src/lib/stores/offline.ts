@@ -1,6 +1,6 @@
 // Offline download manager store
 
-import { writable, derived, get } from 'svelte/store';
+import { writable, derived, readable, get, type Readable } from 'svelte/store';
 import { browser } from '$app/environment';
 import {
 	offlineStorage,
@@ -50,7 +50,6 @@ export interface SourceBreakdown {
 }
 
 interface OfflineState {
-	downloadQueue: Map<string, DownloadProgress>;
 	offlineTracks: OfflineTrack[];
 	storageUsed: number;
 	storageQuota: number;
@@ -113,8 +112,14 @@ export function sourceOf(track: Track): SourceKey {
 	return 'ia';
 }
 
+/**
+ * Progress of running downloads. Kept apart from the offline store because it
+ * changes on every percent, and everything derived from the list of downloads
+ * (one badge per card) would otherwise recompute with it.
+ */
+export const downloadQueue = writable<Map<string, DownloadProgress>>(new Map());
+
 const initialState: OfflineState = {
-	downloadQueue: new Map(),
 	offlineTracks: [],
 	storageUsed: 0,
 	storageQuota: 0,
@@ -164,14 +169,15 @@ function createOfflineStore() {
 	let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function setProgress(id: string, patch: Partial<DownloadProgress> | null) {
-		update((state) => {
-			const queue = new Map(state.downloadQueue);
+		downloadQueue.update((current) => {
+			if (patch === null && !current.has(id)) return current;
+			const queue = new Map(current);
 			if (patch === null) queue.delete(id);
 			else {
-				const current = queue.get(id) || { trackId: id, progress: 0, status: 'queued' as const };
-				queue.set(id, { ...current, ...patch });
+				const entry = queue.get(id) || { trackId: id, progress: 0, status: 'queued' as const };
+				queue.set(id, { ...entry, ...patch });
 			}
-			return { ...state, downloadQueue: queue };
+			return queue;
 		});
 	}
 
@@ -216,13 +222,13 @@ function createOfflineStore() {
 	/** Drop a finished entry later, unless a new download has replaced it. */
 	function expireProgress(id: string, delay: number) {
 		setTimeout(() => {
-			const status = get(store).downloadQueue.get(id)?.status;
+			const status = get(downloadQueue).get(id)?.status;
 			if (status === 'completed' || status === 'error') setProgress(id, null);
 		}, delay);
 	}
 
 	function isPending(id: string): boolean {
-		const status = get(store).downloadQueue.get(id)?.status;
+		const status = get(downloadQueue).get(id)?.status;
 		return status === 'queued' || status === 'downloading';
 	}
 
@@ -397,7 +403,8 @@ function createOfflineStore() {
 			for (const controller of controllers.values()) controller.abort();
 			await offlineStorage.clearAll();
 			setFolders(() => []);
-			update((state) => ({ ...state, downloadQueue: new Map(), folderJobs: new Map() }));
+			downloadQueue.set(new Map());
+			update((state) => ({ ...state, folderJobs: new Map() }));
 			await api.loadOfflineTracks();
 		},
 
@@ -408,7 +415,7 @@ function createOfflineStore() {
 		},
 
 		getDownloadProgress(identifier: string): DownloadProgress | null {
-			return get(store).downloadQueue.get(identifier) || null;
+			return get(downloadQueue).get(identifier) || null;
 		},
 
 		// ---------------------------------------------------------------
@@ -515,15 +522,35 @@ function createOfflineStore() {
 export const offline = createOfflineStore();
 
 // Derived store for checking if track is downloading
-export const isDownloading = derived(offline, ($offline) => (identifier: string) => {
-	const progress = $offline.downloadQueue.get(identifier);
+export const isDownloading = derived(downloadQueue, ($queue) => (identifier: string) => {
+	const progress = $queue.get(identifier);
 	return progress?.status === 'downloading' || progress?.status === 'queued';
 });
 
+/**
+ * One field of the offline state, notifying only when that field is replaced.
+ * (A derived store would notify on every state change, as its value is an
+ * object.)
+ */
+function select<K extends keyof OfflineState>(key: K): Readable<OfflineState[K]> {
+	return readable(get(offline as Readable<OfflineState>)[key], (set) => {
+		let last: OfflineState[K] | undefined;
+		return offline.subscribe((state) => {
+			if (state[key] === last) return;
+			last = state[key];
+			set(last);
+		});
+	});
+}
+
+/** The stored downloads; changes only when files are added or removed. */
+export const offlineRecords = select('offlineTracks');
+const offlineFolders = select('folders');
+
 // Derived store for Set-based lookups (Issue #6 - O(1) instead of O(n))
-export const offlineTrackSet = derived(offline, ($offline) => {
+export const offlineTrackSet = derived(offlineRecords, ($records) => {
 	const set = new Set<string>();
-	$offline.offlineTracks.forEach((t) => {
+	$records.forEach((t) => {
 		const trackId = t.track.identifier;
 		set.add(trackId);
 
@@ -538,9 +565,9 @@ export const offlineTrackSet = derived(offline, ($offline) => {
 });
 
 /** Number of downloaded tracks per item. */
-export const downloadCounts = derived(offline, ($offline) => {
+export const downloadCounts = derived(offlineRecords, ($records) => {
 	const counts = new Map<string, number>();
-	for (const { track } of $offline.offlineTracks) {
+	for (const { track } of $records) {
 		const item = itemIdOf(track.identifier);
 		counts.set(item, (counts.get(item) ?? 0) + 1);
 	}
@@ -561,13 +588,13 @@ export const isOfflineAvailable = derived(offlineTrackSet, ($set) => (identifier
 });
 
 /** Count and bytes downloaded per source. */
-export const offlineBreakdown = derived(offline, ($offline) => {
+export const offlineBreakdown = derived(offlineRecords, ($records) => {
 	const out: Record<SourceKey, SourceBreakdown> = {
 		ia: { tracks: 0, bytes: 0 },
 		funkwhale: { tracks: 0, bytes: 0 },
 		webdav: { tracks: 0, bytes: 0 }
 	};
-	for (const ot of $offline.offlineTracks) {
+	for (const ot of $records) {
 		const key = sourceOf(ot.track);
 		out[key].tracks++;
 		out[key].bytes += ot.fileSize || 0;
@@ -579,8 +606,7 @@ export const offlineBreakdown = derived(offline, ($offline) => {
  * Predicate: is this identifier a WebDAV track kept alive by a pinned
  * folder? Used to keep folder downloads out of the "orphans" list.
  */
-export const isInOfflineFolder = derived(offline, ($offline) => {
-	const folders = $offline.folders;
+export const isInOfflineFolder = derived(offlineFolders, (folders) => {
 	return (identifier: string): boolean => {
 		if (folders.length === 0) return false;
 		const decoded = decodeIdentifier(identifier);

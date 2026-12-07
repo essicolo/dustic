@@ -51,6 +51,9 @@ test('download an album, remove it, undo, and stop being asked', async ({ page }
 	await expect(page.getByRole('button', { name: /Remove download \(2 tracks\)/ })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(badge).toBeVisible();
+	// The badge must not sit over the play button of a small list thumbnail.
+	// (A trial click fails if another element would receive it.)
+	await page.getByRole('button', { name: 'Play', exact: true }).first().click({ trial: true });
 	await page.screenshot({ path: 'test-results/downloaded-badge.png' });
 
 	// Clicking the badge asks; Cancel keeps the files.

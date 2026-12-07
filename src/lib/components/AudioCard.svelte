@@ -486,7 +486,9 @@
 		{#if isDownloaded}
 			<button
 				type="button"
-				class="absolute bottom-0.5 left-0.5 z-10 flex rounded-full bg-base-100/90 p-1 before:absolute before:-inset-1.5 before:content-['']"
+				class="absolute bottom-0.5 left-0.5 z-10 flex rounded-full bg-base-100/90 {layout === 'list'
+					? 'p-0.5'
+					: 'p-1 before:absolute before:-inset-1.5'}"
 				use:longpress={() => openDownloadOptions(downloadTarget)}
 				on:click|stopPropagation={() => requestRemoveDownload(downloadTarget)}
 				title={$_('components.download.downloadedTitle')}

@@ -116,14 +116,24 @@ describe('unavailableItems only holds Internet Archive items', () => {
 	});
 
 	it('forgets a WebDAV id recorded by an earlier version', async () => {
-		const stored = JSON.stringify([webdav, 'gone-item']);
-		const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation((key: string) =>
-			key === 'dustic-unavailable-items' ? stored : null
-		);
-		vi.resetModules();
-		const fresh = await import('$lib/stores/unavailable');
-		expect(fresh.unavailableItems.has(webdav)).toBe(false);
-		expect(fresh.unavailableItems.has('gone-item')).toBe(true);
-		getItem.mockRestore();
+		// A whole stand-in: jsdom's Storage and Node's own localStorage do not
+		// both allow spying on getItem, so replace the object instead.
+		const stored: Record<string, string> = {
+			'dustic-unavailable-items': JSON.stringify([webdav, 'gone-item'])
+		};
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => stored[key] ?? null,
+			setItem: (key: string, value: string) => void (stored[key] = value),
+			removeItem: (key: string) => void delete stored[key],
+			clear: () => {}
+		});
+		try {
+			vi.resetModules();
+			const fresh = await import('$lib/stores/unavailable');
+			expect(fresh.unavailableItems.has(webdav)).toBe(false);
+			expect(fresh.unavailableItems.has('gone-item')).toBe(true);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

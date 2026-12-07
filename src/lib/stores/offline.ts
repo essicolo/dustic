@@ -2,7 +2,12 @@
 
 import { writable, derived, get } from 'svelte/store';
 import { browser } from '$app/environment';
-import { offlineStorage, type OfflineTrack } from '$lib/services/offlineStorage';
+import {
+	offlineStorage,
+	identifierVariants,
+	type OfflineTrack,
+	type RemovedDownload
+} from '$lib/services/offlineStorage';
 import type { Track } from '$lib/types';
 import { library } from './library';
 import { decodeIdentifier, isPathInside } from '$lib/services/webdavLibrary';
@@ -84,6 +89,24 @@ export function folderId(libraryId: string, path: string): string {
 	return `${libraryId}:${path}`;
 }
 
+/** The item a track belongs to: "album#3" → "album". */
+export function itemIdOf(identifier: string): string {
+	return identifier.split('#')[0];
+}
+
+/**
+ * Downloads behind an identifier: every track of the item when `album`,
+ * otherwise that one track under any of its spellings.
+ */
+export function downloadsFor(records: OfflineTrack[], identifier: string, album = false): OfflineTrack[] {
+	if (album) {
+		const item = itemIdOf(identifier);
+		return records.filter((r) => itemIdOf(r.track.identifier) === item);
+	}
+	const ids = new Set(identifierVariants(identifier));
+	return records.filter((r) => ids.has(r.track.identifier));
+}
+
 export function sourceOf(track: Track): SourceKey {
 	if (track.source === 'webdav' || track.identifier.startsWith('wd:')) return 'webdav';
 	if (track.source === 'funkwhale') return 'funkwhale';
@@ -106,18 +129,33 @@ const initialState: OfflineState = {
 // on a 300-track folder doesn't open 300 connections at once.
 let active = 0;
 const waiters: (() => void)[] = [];
-async function acquire(): Promise<void> {
+async function acquire(signal: AbortSignal): Promise<void> {
+	signal.throwIfAborted();
 	if (active < MAX_CONCURRENT) {
 		active++;
 		return;
 	}
-	await new Promise<void>((resolve) => waiters.push(resolve));
-	active++;
+	await new Promise<void>((resolve, reject) => {
+		const onAbort = () => {
+			waiters.splice(waiters.indexOf(waiter), 1);
+			reject(signal.reason);
+		};
+		const waiter = () => {
+			signal.removeEventListener('abort', onAbort);
+			resolve();
+		};
+		waiters.push(waiter);
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
 }
 function release(): void {
-	active--;
-	waiters.shift()?.();
+	// Hand the slot straight to the next in line, if any.
+	const next = waiters.shift();
+	if (next) next();
+	else active--;
 }
+
+type DownloadOutcome = 'ok' | 'failed' | 'cancelled';
 
 function createOfflineStore() {
 	const store = writable<OfflineState>(initialState);
@@ -173,43 +211,72 @@ function createOfflineStore() {
 		}, delay);
 	}
 
+	const controllers = new Map<string, AbortController>();
+
+	/** Drop a finished entry later, unless a new download has replaced it. */
+	function expireProgress(id: string, delay: number) {
+		setTimeout(() => {
+			const status = get(store).downloadQueue.get(id)?.status;
+			if (status === 'completed' || status === 'error') setProgress(id, null);
+		}, delay);
+	}
+
+	function isPending(id: string): boolean {
+		const status = get(store).downloadQueue.get(id)?.status;
+		return status === 'queued' || status === 'downloading';
+	}
+
 	/**
-	 * Download one track. Resolves to true on success, false on failure
-	 * (errors are reflected in downloadQueue rather than thrown).
+	 * Download one track. Errors are reflected in downloadQueue rather than
+	 * thrown.
 	 */
-	async function downloadOne(track: Track, opts: { addToFavorites: boolean; reload: boolean }): Promise<boolean> {
-		setProgress(track.identifier, { progress: 0, status: 'queued', error: undefined });
-		await acquire();
+	async function downloadOne(
+		track: Track,
+		opts: { manual: boolean; reload: boolean }
+	): Promise<DownloadOutcome> {
+		const id = track.identifier;
+		const controller = new AbortController();
+		const { signal } = controller;
+		controllers.set(id, controller);
+		setProgress(id, { progress: 0, status: 'queued', error: undefined });
+
+		let holdsSlot = false;
 		try {
-			setProgress(track.identifier, { status: 'downloading' });
+			await acquire(signal);
+			holdsSlot = true;
+			signal.throwIfAborted();
+			setProgress(id, { status: 'downloading' });
 			let lastPct = -1;
-			await offlineStorage.downloadTrack(track, (progress) => {
-				const pct = Math.round(progress);
-				if (pct === lastPct) return; // avoid a store update per network chunk
-				lastPct = pct;
-				setProgress(track.identifier, { progress: pct });
-			});
-			setProgress(track.identifier, { status: 'completed', progress: 100 });
-
-			if (opts.addToFavorites) {
-				const baseId = track.identifier.split('#')[0];
-				if (!library.isFavorite(baseId)) library.toggleFavorite(baseId);
-			}
-
-			setTimeout(() => setProgress(track.identifier, null), 2000);
+			await offlineStorage.downloadTrack(
+				track,
+				(progress) => {
+					const pct = Math.round(progress);
+					if (pct === lastPct || signal.aborted) return; // avoid a store update per network chunk
+					lastPct = pct;
+					setProgress(id, { progress: pct });
+				},
+				{ signal, manual: opts.manual }
+			);
+			setProgress(id, { status: 'completed', progress: 100 });
+			expireProgress(id, 2000);
 			if (opts.reload) scheduleReload(0);
-			return true;
+			return 'ok';
 		} catch (error: any) {
-			console.error('Download failed:', track.identifier, error);
+			if (signal.aborted) {
+				setProgress(id, null);
+				return 'cancelled';
+			}
+			console.error('Download failed:', id, error);
 			const quota = error?.name === 'QuotaExceededError';
-			setProgress(track.identifier, {
+			setProgress(id, {
 				status: 'error',
 				error: quota ? 'quota' : error?.message || 'Download failed'
 			});
-			setTimeout(() => setProgress(track.identifier, null), 3000);
-			return false;
+			expireProgress(id, 3000);
+			return 'failed';
 		} finally {
-			release();
+			if (controllers.get(id) === controller) controllers.delete(id);
+			if (holdsSlot) release();
 		}
 	}
 
@@ -246,49 +313,76 @@ function createOfflineStore() {
 
 		/** Download a single track (the per-track download button). */
 		async downloadTrack(track: Track) {
-			const state = get(store);
-			const existing = state.downloadQueue.get(track.identifier);
-			if (existing && (existing.status === 'downloading' || existing.status === 'queued')) return;
-			await downloadOne(track, { addToFavorites: true, reload: true });
+			if (isPending(track.identifier)) return;
+			await downloadOne(track, { manual: true, reload: true });
+		},
+
+		/** Cancel queued or running downloads; earlier copies are kept. */
+		cancelDownload(identifier: string, album = false) {
+			const ids = new Set(identifierVariants(identifier));
+			const item = itemIdOf(identifier);
+			for (const [id, controller] of [...controllers]) {
+				if (album ? itemIdOf(id) === item : ids.has(id)) controller.abort();
+			}
 		},
 
 		/**
 		 * Download many tracks with bounded concurrency. Already-downloaded
-		 * tracks are skipped unless `force` is set.
+		 * tracks are skipped unless `force` is set. `manual` marks them as
+		 * asked for by the user, as opposed to fetched by a folder sync.
 		 */
 		async downloadTracks(
 			tracks: Track[],
-			opts: { addToFavorites?: boolean; force?: boolean; onEach?: (ok: boolean | null) => void } = {}
+			opts: { manual?: boolean; force?: boolean; onEach?: (ok: boolean | null) => void } = {}
 		): Promise<{ ok: number; failed: number; skipped: number }> {
 			const result = { ok: 0, failed: 0, skipped: 0 };
 			const have = opts.force
 				? new Set<string>()
-				: new Set(get(store).offlineTracks.map((t) => t.track.identifier));
+				: new Set(get(store).offlineTracks.flatMap((t) => identifierVariants(t.track.identifier)));
 
 			await Promise.all(
 				tracks.map(async (track) => {
-					if (have.has(track.identifier)) {
-						result.skipped++;
-						opts.onEach?.(null);
-						return;
-					}
-					const ok = await downloadOne(track, {
-						addToFavorites: opts.addToFavorites ?? false,
-						reload: false
-					});
-					if (ok) result.ok++;
-					else result.failed++;
-					opts.onEach?.(ok);
-					scheduleReload();
+					const outcome =
+						have.has(track.identifier) || isPending(track.identifier)
+							? 'cancelled'
+							: await downloadOne(track, { manual: opts.manual ?? false, reload: false });
+					if (outcome === 'ok') result.ok++;
+					else if (outcome === 'failed') result.failed++;
+					else result.skipped++;
+					opts.onEach?.(outcome === 'cancelled' ? null : outcome === 'ok');
+					if (outcome !== 'cancelled') scheduleReload();
 				})
 			);
 			await api.loadOfflineTracks();
 			return result;
 		},
 
-		async deleteTrack(identifier: string) {
-			await offlineStorage.deleteTrack(identifier);
+		/**
+		 * Remove downloads, reloading once. With `undoable`, the returned
+		 * entries can be handed to `restoreDownloads`.
+		 */
+		async removeDownloads(
+			identifiers: string[],
+			opts: { undoable?: boolean } = {}
+		): Promise<RemovedDownload[]> {
+			const removed: RemovedDownload[] = [];
+			for (const identifier of identifiers) {
+				api.cancelDownload(identifier);
+				removed.push(...(await offlineStorage.deleteTrack(identifier, opts.undoable)));
+				// A "just completed" entry would keep showing it as downloaded.
+				for (const id of identifierVariants(identifier)) setProgress(id, null);
+			}
 			await api.loadOfflineTracks();
+			return removed;
+		},
+
+		async restoreDownloads(removed: RemovedDownload[]) {
+			for (const entry of removed) await offlineStorage.restoreTrack(entry);
+			await api.loadOfflineTracks();
+		},
+
+		async deleteTrack(identifier: string) {
+			await api.removeDownloads([identifier]);
 		},
 
 		async isOffline(identifier: string): Promise<boolean> {
@@ -300,6 +394,7 @@ function createOfflineStore() {
 		},
 
 		async clearAll() {
+			for (const controller of controllers.values()) controller.abort();
 			await offlineStorage.clearAll();
 			setFolders(() => []);
 			update((state) => ({ ...state, downloadQueue: new Map(), folderJobs: new Map() }));
@@ -382,8 +477,8 @@ function createOfflineStore() {
 
 		/**
 		 * Stop keeping a folder offline and delete its downloads — except
-		 * tracks still covered by another pinned folder, favorited, or in a
-		 * playlist.
+		 * tracks still covered by another pinned folder, downloaded one by
+		 * one, favorited, or in a playlist.
 		 */
 		async removeFolder(id: string, deleteFiles = true) {
 			const state = get(store);
@@ -403,7 +498,7 @@ function createOfflineStore() {
 				const decoded = decodeIdentifier(ot.track.identifier);
 				if (!decoded || decoded.libraryId !== folder.libraryId) continue;
 				if (!isPathInside(decoded.path, folder.path)) continue;
-				if (referenced.has(ot.track.identifier)) continue;
+				if (ot.manual || referenced.has(ot.track.identifier)) continue;
 				const stillPinned = remaining.some(
 					(f) => f.libraryId === decoded.libraryId && isPathInside(decoded.path, f.path)
 				);
@@ -440,6 +535,16 @@ export const offlineTrackSet = derived(offline, ($offline) => {
 		}
 	});
 	return set;
+});
+
+/** Number of downloaded tracks per item. */
+export const downloadCounts = derived(offline, ($offline) => {
+	const counts = new Map<string, number>();
+	for (const { track } of $offline.offlineTracks) {
+		const item = itemIdOf(track.identifier);
+		counts.set(item, (counts.get(item) ?? 0) + 1);
+	}
+	return counts;
 });
 
 // Optimized offline availability check with Set (Issue #6)

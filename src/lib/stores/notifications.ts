@@ -15,9 +15,18 @@ export interface Notification {
 	kind: NotificationKind;
 	messageKey: string;
 	values?: Record<string, string | number>;
+	/** An optional button, e.g. "Undo". */
+	action?: NotificationAction;
+}
+
+export interface NotificationAction {
+	labelKey: string;
+	run: () => void;
 }
 
 const DISMISS_AFTER = 4000;
+/** Longer when there is a button to reach for. */
+const DISMISS_ACTION_AFTER = 8000;
 
 function createNotificationStore() {
 	const { subscribe, update } = writable<Notification[]>([]);
@@ -27,19 +36,25 @@ function createNotificationStore() {
 		update((all) => all.filter((n) => n.id !== id));
 	}
 
-	function push(kind: NotificationKind, messageKey: string, values?: Notification['values']) {
+	function push(
+		kind: NotificationKind,
+		messageKey: string,
+		values?: Notification['values'],
+		action?: NotificationAction
+	) {
 		const id = nextId++;
-		update((all) => [...all, { id, kind, messageKey, values }]);
+		update((all) => [...all, { id, kind, messageKey, values, action }]);
 		// Timers are per-message so a second message does not cut the first
 		// one short, and dismissing by id is idempotent.
-		setTimeout(() => dismiss(id), DISMISS_AFTER);
+		setTimeout(() => dismiss(id), action ? DISMISS_ACTION_AFTER : DISMISS_AFTER);
 		return id;
 	}
 
 	return {
 		subscribe,
 		dismiss,
-		info: (messageKey: string, values?: Notification['values']) => push('info', messageKey, values),
+		info: (messageKey: string, values?: Notification['values'], action?: NotificationAction) =>
+			push('info', messageKey, values, action),
 		error: (messageKey: string, values?: Notification['values']) => push('error', messageKey, values),
 		clear: () => update(() => [])
 	};

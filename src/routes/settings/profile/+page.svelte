@@ -168,6 +168,9 @@
 			if (profile.settings.funkwhaleInstances) {
 				settings.setFunkwhaleInstances(profile.settings.funkwhaleInstances);
 			}
+			if (profile.settings.confirmRemoveDownload !== undefined) {
+				settings.setConfirmRemoveDownload(profile.settings.confirmRemoveDownload);
+			}
 			// (legacy `favoriteInfluencedAutoplay` from older exports is
 			// silently dropped — that toggle was replaced by the
 			// per-rule weight slider in the autoplay editor.)

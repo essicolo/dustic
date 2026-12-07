@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { library } from '$lib/stores/library';
 	import { settings } from '$lib/stores/settings';
+	import { offline } from '$lib/stores/offline';
 	import { base } from '$app/paths';
 	import Icon from '@iconify/svelte';
 	import type { WebDAVLibrary } from '$lib/types';
@@ -21,13 +22,13 @@
 <div class="p-8">
 	<h2 class="text-3xl font-bold mb-6">{$_('library.title')}</h2>
 
-	<!-- Three links to three places. They were three identical bg-base-200
+	<!-- Links to the parts of the library. They were identical bg-base-200
 	     boxes, each holding a title and one line of text, which is a list
 	     wearing costumes: 124px of vertical space per row to carry about
 	     twenty characters. A ruled list says the same thing in a third of
 	     the height and reads as the index it is. -->
 	<nav class="mb-10 border-y border-base-300 divide-y divide-base-300">
-		{#each [ { href: `${base}/library/favorites`, icon: 'solar:heart-bold', label: $_('home.favorites'), detail: $_('library.favoritesItems', { values: { count: $library.favorites.length } }) }, { href: `${base}/history`, icon: 'solar:history-bold', label: $_('history.title'), detail: $_('library.historySubtitle') }, { href: `${base}/library/playlists`, icon: 'solar:list-heart-bold', label: $_('home.playlists'), detail: $_('library.playlistCount', { values: { count: playlistCount } }) } ] as entry (entry.href)}
+		{#each [ { href: `${base}/library/favorites`, icon: 'solar:heart-bold', label: $_('home.favorites'), detail: $_('library.favoritesItems', { values: { count: $library.favorites.length } }) }, { href: `${base}/history`, icon: 'solar:history-bold', label: $_('history.title'), detail: $_('library.historySubtitle') }, { href: `${base}/library/playlists`, icon: 'solar:list-heart-bold', label: $_('home.playlists'), detail: $_('library.playlistCount', { values: { count: playlistCount } }) }, { href: `${base}/settings/offline#downloads`, icon: 'solar:download-minimalistic-bold', label: $_('downloads.title'), detail: $_('downloads.count', { values: { count: $offline.offlineTracks.length } }) } ] as entry (entry.href)}
 			<a
 				href={entry.href}
 				class="group flex items-center gap-4 px-2 py-4 transition-colors hover:bg-base-200"

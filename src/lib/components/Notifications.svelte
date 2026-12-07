@@ -26,6 +26,17 @@
 					width="20"
 				/>
 				<span>{$_(n.messageKey, { values: n.values })}</span>
+				{#if n.action}
+					<button
+						class="btn btn-sm"
+						on:click={() => {
+							notifications.dismiss(n.id);
+							n.action?.run();
+						}}
+					>
+						{$_(n.action.labelKey)}
+					</button>
+				{/if}
 				<button
 					class="btn btn-ghost btn-xs btn-circle"
 					on:click={() => notifications.dismiss(n.id)}

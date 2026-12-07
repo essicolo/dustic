@@ -195,10 +195,11 @@ export function buildTrack(library: WebDAVLibrary, entry: WebDAVEntry): Track {
 export async function fetchTrackBlob(
 	library: WebDAVLibrary,
 	path: string,
-	onProgress?: (pct: number) => void
+	onProgress?: (pct: number) => void,
+	signal?: AbortSignal
 ): Promise<Blob> {
 	const targetUrl = buildTargetUrl(library, path);
-	const response = await proxiedFetch(library, targetUrl, 'GET');
+	const response = await proxiedFetch(library, targetUrl, 'GET', undefined, undefined, signal);
 	if (!response.ok) throw new Error(`Download failed: ${response.status}`);
 
 	const total = parseInt(response.headers.get('Content-Length') || '0', 10);
@@ -250,7 +251,8 @@ async function proxiedFetch(
 	targetUrl: string,
 	method: string,
 	extraHeaders?: Record<string, string>,
-	body?: string
+	body?: string,
+	signal?: AbortSignal
 ): Promise<Response> {
 	const password = await decryptValue(library.password);
 	const headers: Record<string, string> = {
@@ -260,7 +262,8 @@ async function proxiedFetch(
 	return fetch('/api/webdav-proxy', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ url: targetUrl, method, headers, body })
+		body: JSON.stringify({ url: targetUrl, method, headers, body }),
+		signal
 	});
 }
 

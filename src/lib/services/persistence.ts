@@ -171,6 +171,7 @@ export function loadFromStorageSync(): UserProfile | null {
  * Needed wherever the stored profile is replaced behind the stores' backs.
  */
 export function invalidateProfileCache(): void {
+	cancelPendingSave();
 	cachedProfile = null;
 }
 
@@ -183,6 +184,9 @@ export async function saveToStorage(profile: UserProfile): Promise<void> {
 
 	// Importing a profile from a newer version would downgrade it.
 	if (isNewerSchema(profile)) throw new ProfileTooNewError(profile.schemaVersion);
+
+	// This save supersedes whatever was still waiting to be written.
+	cancelPendingSave();
 
 	try {
 		const toSave = {
@@ -215,6 +219,7 @@ export async function saveToStorage(profile: UserProfile): Promise<void> {
 export async function clearStorage(): Promise<void> {
 	if (!browser) return;
 
+	cancelPendingSave();
 	localStorage.removeItem(STORAGE_KEY);
 	invalidateProfileCache();
 
@@ -237,6 +242,19 @@ export function getCachedProfile(): UserProfile | null {
  */
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
+function cancelPendingSave(): void {
+	if (saveTimeout) clearTimeout(saveTimeout);
+	saveTimeout = null;
+}
+
+function writePending(): void {
+	cancelPendingSave();
+	if (!cachedProfile || readOnlyVersion !== null) return;
+	saveToStorage(cachedProfile).catch((error) => {
+		console.error('[Persistence] Auto-save failed:', error);
+	});
+}
+
 export function scheduleAutoSave(profile: UserProfile, immediate: boolean = false): void {
 	if (!browser) return;
 
@@ -246,30 +264,25 @@ export function scheduleAutoSave(profile: UserProfile, immediate: boolean = fals
 		return;
 	}
 
+	// Remember the change now: the next store to save within the debounce
+	// window builds on the cache, and would otherwise drop this one.
+	cachedProfile = profile;
+	cancelPendingSave();
+
 	// Immediate save for critical operations (profile import, app close)
 	if (immediate) {
-		if (saveTimeout) {
-			clearTimeout(saveTimeout);
-			saveTimeout = null;
-		}
-		saveToStorage(profile).catch((error) => {
-			console.error('[Persistence] Immediate save failed:', error);
-		});
+		writePending();
 		return;
 	}
 
-	if (saveTimeout) {
-		clearTimeout(saveTimeout);
-	}
-
 	// Debounce by 5 seconds — avoids frequent JSON.stringify + localStorage + IndexedDB writes
-	saveTimeout = setTimeout(async () => {
-		saveTimeout = null;
-		if (readOnlyVersion !== null) return;
-		try {
-			await saveToStorage(profile);
-		} catch (error) {
-			console.error('[Persistence] Auto-save failed:', error);
-		}
-	}, 5000);
+	saveTimeout = setTimeout(writePending, 5000);
+}
+
+// Closing or reloading inside the debounce window must not lose the change.
+// localStorage is written synchronously, so it completes during pagehide.
+if (browser) {
+	window.addEventListener('pagehide', () => {
+		if (saveTimeout) writePending();
+	});
 }

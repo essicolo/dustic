@@ -291,6 +291,9 @@ function createOfflineStore() {
 
 		/** Load offline tracks and storage figures. Verifies cache integrity once per session. */
 		async loadOfflineTracks() {
+			// This read covers whatever a pending debounced reload was for.
+			if (reloadTimer) clearTimeout(reloadTimer);
+			reloadTimer = null;
 			update((state) => ({ ...state, isLoading: true }));
 			try {
 				if (!integrityChecked) {

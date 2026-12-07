@@ -91,6 +91,17 @@ describe('download progress', () => {
 	});
 });
 
+describe('reloading', () => {
+	it('is not repeated after a bulk download has already reloaded', async () => {
+		await offline.downloadTracks([track('a'), track('b')]);
+		let notified = 0;
+		const unsubscribe = downloadCounts.subscribe(() => notified++);
+		await new Promise((resolve) => setTimeout(resolve, 600)); // past the debounce
+		unsubscribe();
+		expect(notified).toBe(1); // the initial value only
+	});
+});
+
 describe('removing downloads', () => {
 	it('can be undone without the network', async () => {
 		await offline.downloadTrack(track('a'));

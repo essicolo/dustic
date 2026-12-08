@@ -1,9 +1,9 @@
 // Internet Archive: the order of a typed search.
 //
-// advancedsearch ignores boost operators and indexes whole descriptions and
-// transcripts, so a plain query for an artist is headed by programmes that
-// happen to say the name. The ranking it will not do is done here, with two
-// queries that do not overlap:
+// advancedsearch indexes whole descriptions and reviews, so a plain query for
+// an artist is headed by programmes that happen to say the name, and boost
+// operators do not help (measured: docs/internet-archive). The ranking is done
+// here, with two queries that do not overlap:
 //
 //   strong    the words are in the title or creator, or are a tag. Fetched in
 //             large blocks, most played first, and ordered here by where.

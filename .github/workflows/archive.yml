@@ -1,0 +1,39 @@
+name: Internet Archive
+
+# Dustic against the live archive (docs/internet-archive/cases.json). Separate
+# from the unit tests: it depends on a service we do not run. Daily, so that a
+# change on the archive's side is noticed before a listener meets it.
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/lib/services/ia/**'
+      - 'src/lib/schemas/archive.ts'
+      - 'src/live/**'
+      - 'docs/internet-archive/**'
+      - '.github/workflows/archive.yml'
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate SvelteKit types
+        run: npx svelte-kit sync
+
+      - name: Check against the live archive
+        run: npm run test:archive

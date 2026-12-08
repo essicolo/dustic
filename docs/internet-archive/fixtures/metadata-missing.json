@@ -1,0 +1,6 @@
+{
+  "request": "/metadata/this-item-does-not-exist-zzz-99817",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {}
+}

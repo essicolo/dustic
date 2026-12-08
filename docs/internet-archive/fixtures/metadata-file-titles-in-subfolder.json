@@ -1,0 +1,83 @@
+{
+  "request": "/metadata/SR_2002-11-07",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "metadata": {
+      "identifier": "SR_2002-11-07",
+      "title": "Sigur Rós Live - 2002-11-07 Wexner Center for the Arts, Columbus, Ohio",
+      "creator": "Sigur Rós",
+      "date": "2002-11-07",
+      "collection": [
+        "roiocollection",
+        "folksoundomy"
+      ],
+      "mediatype": "audio"
+    },
+    "files": [
+      {
+        "name": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t01vaka-RM.flac",
+        "source": "original",
+        "format": "Flac",
+        "title": "Vaka",
+        "track": "1",
+        "album": "2002.07.11 Columbus, US",
+        "length": "459.49",
+        "size": "43663186"
+      },
+      {
+        "name": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t01vaka-RM.mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t01vaka-RM.flac",
+        "title": "Vaka",
+        "track": "1",
+        "album": "2002.07.11 Columbus, US",
+        "length": "07:40",
+        "size": "9628026"
+      },
+      {
+        "name": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t02fyrsta-RM.flac",
+        "source": "original",
+        "format": "Flac",
+        "title": "Fyrsta",
+        "track": "2",
+        "album": "2002.07.11 Columbus, US",
+        "length": "542.25",
+        "size": "58071025"
+      },
+      {
+        "name": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t02fyrsta-RM.mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t02fyrsta-RM.flac",
+        "title": "Fyrsta",
+        "track": "2",
+        "album": "2002.07.11 Columbus, US",
+        "length": "09:02",
+        "size": "11711918"
+      },
+      {
+        "name": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t03samkseyti-RM.flac",
+        "source": "original",
+        "format": "Flac",
+        "title": "Samskeyti",
+        "track": "3",
+        "album": "2002.07.11 Columbus, US",
+        "length": "426.17",
+        "size": "42982505"
+      },
+      {
+        "name": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t03samkseyti-RM.mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t03samkseyti-RM.flac",
+        "title": "Samskeyti",
+        "track": "3",
+        "album": "2002.07.11 Columbus, US",
+        "length": "07:06",
+        "size": "9168483"
+      }
+    ]
+  }
+}

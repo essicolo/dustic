@@ -93,6 +93,10 @@ Dustic stores nothing server-side. Favorites, playlists, history and settings li
 
 Search requests go directly from the user's browser to the Internet Archive's public API. No server-side proxying — each user has their own rate limit quota.
 
+### Building another player on the Internet Archive?
+
+[docs/internet-archive](docs/internet-archive) records how the archive actually behaves (search, items, files), with reference cases and real responses you can test against, in any language.
+
 ## Contributing
 
 Contributions welcome. Please [open an issue](https://github.com/essicolo/dustic/issues) first to discuss proposed changes.

@@ -1,0 +1,53 @@
+{
+  "request": "/metadata/mogwai2006-04-25.mbho.flac16",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "metadata": {
+      "identifier": "mogwai2006-04-25.mbho.flac16",
+      "title": "Mogwai Live at Grünspan on 2006-04-25",
+      "creator": "Mogwai",
+      "date": "2006-04-25",
+      "collection": [
+        "Mogwai",
+        "etree"
+      ],
+      "mediatype": "etree"
+    },
+    "files": [
+      {
+        "name": "mogwai2006-04-25d1t01.mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "mogwai2006-04-25d1t01.flac",
+        "title": "Intro",
+        "track": "1",
+        "album": "2006-04-25 - GrÃÂÃÂ¼nspan",
+        "length": "01:59",
+        "size": "2747904"
+      },
+      {
+        "name": "mogwai2006-04-25d1t02.mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "mogwai2006-04-25d1t02.flac",
+        "title": "Hunted By a Freak",
+        "track": "2",
+        "album": "2006-04-25 - GrÃÂÃÂ¼nspan",
+        "length": "04:19",
+        "size": "6012928"
+      },
+      {
+        "name": "mogwai2006-04-25d1t03.mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "mogwai2006-04-25d1t03.flac",
+        "title": "Friend of the Night",
+        "track": "3",
+        "album": "2006-04-25 - GrÃÂÃÂ¼nspan",
+        "length": "05:48",
+        "size": "8002560"
+      }
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "request": "/advancedsearch.php?q=identifier%3Arimsky-korsakov-the-maid-of-pskov-1997-1994&rows=10&page=1&output=json&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=date&fl%5B%5D=subject&fl%5B%5D=format&fl%5B%5D=collection&fl%5B%5D=downloads",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "response": {
+      "numFound": 1,
+      "start": 0,
+      "docs": [
+        {
+          "collection": [
+            "hifidelity_potpourri",
+            "hifidelity"
+          ],
+          "creator": "Philips Classics",
+          "date": [
+            "1997-01-01T00:00:00Z",
+            "1994-02-01T00:00:00Z",
+            "1994-07-01T00:00:00Z"
+          ],
+          "downloads": 31,
+          "format": [
+            "Archive BitTorrent",
+            "Flac",
+            "Item Tile",
+            "JPEG",
+            "Metadata",
+            "PNG",
+            "Spectrogram",
+            "VBR MP3"
+          ],
+          "identifier": "rimsky-korsakov-the-maid-of-pskov-1997-1994",
+          "subject": [
+            "Rimsky-Korsakov",
+            "Flac",
+            "WAV/FLAC"
+          ],
+          "title": "Rimsky-Korsakov, The Maid of Pskov (Ivan the Terrible) - Conducted by Valery Gergiev (1997 - Feb & Jul, 1994) [Flac]"
+        }
+      ]
+    }
+  }
+}

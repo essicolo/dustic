@@ -1,8 +1,7 @@
 // Internet Archive: search.
 //
 // Note the shape of this file: a cascade of strategies, because
-// advancedsearch ignores boost operators and will not rank for us. See
-// searchExactMatches for the measurement behind that.
+// advancedsearch will not rank for us (see docs/internet-archive).
 
 import type { SearchParams, SearchResult, Track, AudioQuality } from '$lib/types';
 import {
@@ -511,12 +510,10 @@ function buildSearchFilters(params: SearchParams): string {
  * High-precision pass: items whose *title or creator* contains the query as a
  * phrase.
  *
- * advancedsearch ignores boost operators. Verified against the live API:
- * `(title:(explosions in the sky)^4 OR creator:(...)^3 OR (...))` returns the
- * same 459 documents in the same order as the bare terms, headed by Voice of
- * America broadcasts — the archive indexes descriptions and transcripts, so
- * any programme that says those words somewhere competes with the band. The
- * `^` weights in buildRelevanceQuery therefore do nothing for ordering.
+ * Boost operators do not bring an artist's records forward (measured, see
+ * docs/internet-archive): the archive indexes descriptions and reviews, so any
+ * programme that says those words somewhere competes with the band. The `^`
+ * weights in buildRelevanceQuery therefore do not help the ordering.
  *
  * A phrase query on the two fields that actually identify a recording does
  * work: `title:"explosions in the sky"` returns 17 items, all of them the

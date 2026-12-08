@@ -1,0 +1,46 @@
+{
+  "request": "/metadata/rimsky-korsakov-the-maid-of-pskov-1997-1994",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "metadata": {
+      "identifier": "rimsky-korsakov-the-maid-of-pskov-1997-1994",
+      "title": "Rimsky-Korsakov, The Maid of Pskov (Ivan the Terrible) - Conducted by Valery Gergiev (1997 - Feb & Jul, 1994) [Flac]",
+      "creator": "Philips Classics",
+      "date": [
+        "1997",
+        "1994-02",
+        "1994-07"
+      ],
+      "collection": [
+        "hifidelity_potpourri",
+        "hifidelity"
+      ],
+      "mediatype": "audio"
+    },
+    "files": [
+      {
+        "name": "Rimsky-Korsakov, The Maid of Pskov (Ivan the Terrible) - Conducted by Valery Gergiev (1997 - Feb & Jul, 1994) [Flac] -Philips Classics +Frank Wallace423/01 The Maid of Pskov (Pskovityanka) (standard version).mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "Rimsky-Korsakov, The Maid of Pskov (Ivan the Terrible) - Conducted by Valery Gergiev (1997 - Feb & Jul, 1994) [Flac] -Philips Classics +Frank Wallace423/01 The Maid of Pskov (Pskovityanka) (standard version).flac",
+        "title": "01",
+        "track": "01",
+        "album": "Nicolai Rimsky-Korsakov: The Maid of Pskov (Disc 1)",
+        "length": "06:54",
+        "size": "9214004"
+      },
+      {
+        "name": "Rimsky-Korsakov, The Maid of Pskov (Ivan the Terrible) - Conducted by Valery Gergiev (1997 - Feb & Jul, 1994) [Flac] -Philips Classics +Frank Wallace423/02 The Maid of Pskov (Pskovityanka) (standard version).mp3",
+        "source": "derivative",
+        "format": "VBR MP3",
+        "original": "Rimsky-Korsakov, The Maid of Pskov (Ivan the Terrible) - Conducted by Valery Gergiev (1997 - Feb & Jul, 1994) [Flac] -Philips Classics +Frank Wallace423/02 The Maid of Pskov (Pskovityanka) (standard version).flac",
+        "title": "02",
+        "track": "02",
+        "album": "Nicolai Rimsky-Korsakov: The Maid of Pskov (Disc 1)",
+        "length": "07:58",
+        "size": "10573782"
+      }
+    ]
+  }
+}

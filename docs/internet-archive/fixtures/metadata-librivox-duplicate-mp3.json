@@ -1,0 +1,216 @@
+{
+  "request": "/metadata/art_of_war_librivox",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "metadata": {
+      "identifier": "art_of_war_librivox",
+      "title": "The Art of War",
+      "creator": "Sun Tzu",
+      "date": "2006-11-02",
+      "collection": [
+        "librivoxaudio",
+        "audio_bookspoetry"
+      ],
+      "mediatype": "audio"
+    },
+    "files": [
+      {
+        "name": "art_of_war_01-02_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "1 Laying Plans - 2 Waging War",
+        "track": "1",
+        "album": "The Art of War",
+        "length": "507.1",
+        "size": "8113642"
+      },
+      {
+        "name": "art_of_war_01-02_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_01-02_sun_tzu.mp3",
+        "length": "506.3",
+        "size": "4493669"
+      },
+      {
+        "name": "art_of_war_01-02_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_01-02_sun_tzu.mp3",
+        "title": "1 Laying Plans - 2 Waging War",
+        "album": "The Art of War",
+        "length": "08:26",
+        "size": "4055167"
+      },
+      {
+        "name": "art_of_war_03-04_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "3 Attack By Stratagem - 4 Tactical Dispositions",
+        "track": "2",
+        "album": "The Art of War",
+        "length": "465.67",
+        "size": "7450758"
+      },
+      {
+        "name": "art_of_war_03-04_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_03-04_sun_tzu.mp3",
+        "length": "464.89",
+        "size": "4180030"
+      },
+      {
+        "name": "art_of_war_03-04_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_03-04_sun_tzu.mp3",
+        "title": "3 Attack By Stratagem - 4 Tactical Dispositions",
+        "album": "The Art of War",
+        "length": "07:45",
+        "size": "3723859"
+      },
+      {
+        "name": "art_of_war_05-06_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "5 Energy - 6 Weak Points and Strong",
+        "track": "3",
+        "album": "The Art of War",
+        "length": "636.98",
+        "size": "10191735"
+      },
+      {
+        "name": "art_of_war_05-06_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_05-06_sun_tzu.mp3",
+        "length": "636.2",
+        "size": "5699415"
+      },
+      {
+        "name": "art_of_war_05-06_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_05-06_sun_tzu.mp3",
+        "title": "5 Energy - 6 Weak Points and Strong",
+        "album": "The Art of War",
+        "length": "10:36",
+        "size": "5094335"
+      },
+      {
+        "name": "art_of_war_07-08_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "7 Maneuvering - 8 Variation in Tactics",
+        "track": "4",
+        "album": "The Art of War",
+        "length": "531",
+        "size": "8496074"
+      },
+      {
+        "name": "art_of_war_07-08_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_07-08_sun_tzu.mp3",
+        "length": "530.21",
+        "size": "4798509"
+      },
+      {
+        "name": "art_of_war_07-08_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_07-08_sun_tzu.mp3",
+        "title": "7 Maneuvering - 8 Variation in Tactics",
+        "album": "The Art of War",
+        "length": "08:50",
+        "size": "4246508"
+      },
+      {
+        "name": "art_of_war_09-10_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "9 The Army on the March - 10 Terrain",
+        "track": "5",
+        "album": "The Art of War",
+        "length": "882.63",
+        "size": "14122223"
+      },
+      {
+        "name": "art_of_war_09-10_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_09-10_sun_tzu.mp3",
+        "length": "881.86",
+        "size": "7910454"
+      },
+      {
+        "name": "art_of_war_09-10_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_09-10_sun_tzu.mp3",
+        "title": "9 The Army on the March - 10 Terrain",
+        "album": "The Art of War",
+        "length": "14:42",
+        "size": "7059580"
+      },
+      {
+        "name": "art_of_war_11_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "11 The Nine Situations",
+        "track": "6",
+        "album": "The Art of War",
+        "length": "776.58",
+        "size": "12425429"
+      },
+      {
+        "name": "art_of_war_11_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_11_sun_tzu.mp3",
+        "length": "776.06",
+        "size": "6959231"
+      },
+      {
+        "name": "art_of_war_11_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_11_sun_tzu.mp3",
+        "title": "11 The Nine Situations",
+        "album": "The Art of War",
+        "length": "12:56",
+        "size": "6213090"
+      },
+      {
+        "name": "art_of_war_12-13_sun_tzu.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "title": "12 The Attack By Fire - 13 The Use of Spies",
+        "track": "7",
+        "album": "The Art of War",
+        "length": "539.05",
+        "size": "8624947"
+      },
+      {
+        "name": "art_of_war_12-13_sun_tzu.ogg",
+        "source": "derivative",
+        "format": "Ogg Vorbis",
+        "original": "art_of_war_12-13_sun_tzu.mp3",
+        "length": "538.51",
+        "size": "4808500"
+      },
+      {
+        "name": "art_of_war_12-13_sun_tzu_64kb.mp3",
+        "source": "derivative",
+        "format": "64Kbps MP3",
+        "original": "art_of_war_12-13_sun_tzu.mp3",
+        "title": "12 The Attack By Fire - 13 The Use of Spies",
+        "album": "The Art of War",
+        "length": "08:59",
+        "size": "4312968"
+      }
+    ]
+  }
+}

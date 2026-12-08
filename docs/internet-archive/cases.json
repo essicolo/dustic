@@ -1,0 +1,59 @@
+{
+	"about": "Reference cases for a client of the Internet Archive. 'searches' are what a person types; 'items' are identifiers to open; 'files' are names that must be playable. A result is by a creator when it carries every word of the name, in any order ('Cohen, Leonard' counts). Counts are lower bounds, set well under what was measured, so that normal change in the archive does not fail them. knownGap names a client that does not meet the case yet.",
+	"searches": [
+		{
+			"name": "an artist's own records come first, over many pages",
+			"query": "leonard cohen",
+			"expect": { "minTotal": 500, "top10ByCreator": { "creator": "leonard cohen", "min": 8 }, "secondPage": true }
+		},
+		{ "name": "word ending in an apostrophe", "query": "guns n' roses", "expect": { "minTotal": 200 } },
+		{ "name": "words wrapped in apostrophes", "query": "rock 'n' roll", "expect": { "minTotal": 1000 } },
+		{ "name": "slash in a name", "query": "AC/DC", "expect": { "minTotal": 200 } },
+		{ "name": "unclosed quote", "query": "\"pink floyd", "expect": { "minTotal": 100 } },
+		{ "name": "dotted initials are a name, not an identifier", "query": "E.S.T.", "expect": { "minTotal": 10 } },
+		{ "name": "exclamation mark in a name", "query": "godspeed you! black emperor", "expect": { "minTotal": 50 } },
+		{ "name": "results with a list where a string is usual", "query": "rimsky korsakov", "expect": { "minTotal": 200 } },
+		{
+			"name": "concerts of the Live Music Archive are found",
+			"query": "mogwai",
+			"expect": { "minTotal": 200, "someFromCollection": "etree" },
+			"knownGap": { "dustic": "filters on mediatype:audio, which excludes mediatype:etree" }
+		}
+	],
+	"items": [
+		{ "name": "item that does not exist", "identifier": "this-item-does-not-exist-zzz-99817", "expect": { "state": "missing" } },
+		{ "name": "item withheld by the archive", "identifier": "animals_202412", "expect": { "state": "restricted" } },
+		{ "name": "concert opened by identifier", "identifier": "mogwai2006-04-25.mbho.flac16", "expect": { "state": "playable" } },
+		{
+			"name": "one track per chapter, not one per derived MP3",
+			"identifier": "art_of_war_librivox",
+			"expect": { "state": "playable", "tracks": 7 },
+			"knownGap": { "dustic": "groups files by name, so chapter.mp3 and chapter_64kb.mp3 are two tracks" }
+		},
+		{
+			"name": "item whose date is a list",
+			"identifier": "rimsky-korsakov-the-maid-of-pskov-1997-1994",
+			"expect": { "state": "playable" },
+			"knownGap": { "dustic": "the metadata schema requires date to be a string" }
+		},
+		{
+			"name": "track titles come from the file entries",
+			"identifier": "SR_2002-11-07",
+			"expect": { "state": "playable", "firstTitle": "Vaka" },
+			"knownGap": { "dustic": "ignores file.title and derives a title from the file path" }
+		}
+	],
+	"files": [
+		{
+			"name": "file name with a hash sign",
+			"identifier": "puzser_youtube_podcast_2",
+			"filename": "16 személyiségtípus [ÖM #429].mp3",
+			"knownGap": { "dustic": "stream URLs are built without percent-encoding" }
+		},
+		{
+			"name": "file name in a folder, with spaces and commas",
+			"identifier": "SR_2002-11-07",
+			"filename": "2002-11-07 Wexner Center for the Arts, Columbus, Ohio/sr20020711ColumbusUS_t01vaka-RM.mp3"
+		}
+	]
+}

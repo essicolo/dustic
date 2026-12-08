@@ -1,0 +1,50 @@
+{
+  "request": "/metadata/puzser_youtube_podcast_2",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "metadata": {
+      "identifier": "puzser_youtube_podcast_2",
+      "title": "puzser_youtube_podcast_2",
+      "collection": [
+        "podcasts_compilations",
+        "podcasts"
+      ],
+      "mediatype": "audio"
+    },
+    "files": [
+      {
+        "name": " rakéták, műholdak, háborús dilemmák, biztonságpolitika; a szeretet minőségei, macskaszeretet, kutyaszeretet, szülői szeretet [ÖM #540].mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "track": "340",
+        "length": "2577.74",
+        "size": "41244320"
+      },
+      {
+        "name": "16 személyiségtípus [ÖM #429].mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "track": "01",
+        "length": "2488.38",
+        "size": "39814003"
+      },
+      {
+        "name": "30 km-órás sebességhatár; a koronavírushelyzet Romániában; időutazás [ÖM #412].mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "track": "01",
+        "length": "4846.73",
+        "size": "77548146"
+      },
+      {
+        "name": "500 ezret bárki megkereshet?.mp3",
+        "source": "original",
+        "format": "VBR MP3",
+        "track": "18",
+        "length": "1367.56",
+        "size": "21881461"
+      }
+    ]
+  }
+}

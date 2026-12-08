@@ -1,0 +1,8 @@
+{
+  "request": "/advancedsearch.php?q=%28jazz+%28live%29+AND+mediatype%3Aaudio&rows=10&page=1&output=json&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=date&fl%5B%5D=subject&fl%5B%5D=format&fl%5B%5D=collection&fl%5B%5D=downloads",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "error": "a structure was opened but not closed (group open at position 1)"
+  }
+}

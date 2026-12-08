@@ -1,0 +1,309 @@
+{
+  "request": "/advancedsearch.php?q=%28rimsky+korsakov%29+AND+mediatype%3Aaudio&rows=200&page=1&output=json&sort%5B%5D=downloads+desc&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=date&fl%5B%5D=subject&fl%5B%5D=format&fl%5B%5D=collection&fl%5B%5D=downloads",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "response": {
+      "numFound": 896,
+      "start": 0,
+      "docs": [
+        {
+          "collection": [
+            "opensource_audio",
+            "community"
+          ],
+          "downloads": 238893,
+          "format": [
+            "Archive BitTorrent",
+            "Checksums",
+            "Flac",
+            "Flac FingerPrint",
+            "Item Tile",
+            "Metadata",
+            "Ogg Vorbis",
+            "PNG",
+            "VBR MP3"
+          ],
+          "identifier": "MusopenCollectionAsFlac",
+          "subject": [
+            "musopen",
+            "kickstarter",
+            "public domain",
+            "lossless",
+            "flac",
+            "classical music"
+          ],
+          "title": "Musopen Collection as FLAC"
+        },
+        {
+          "collection": [
+            "netfocusuniversal",
+            "folksoundomy"
+          ],
+          "downloads": 188670,
+          "format": [
+            "Archive BitTorrent",
+            "Item Tile",
+            "Metadata",
+            "Ogg Vorbis",
+            "PNG",
+            "VBR MP3"
+          ],
+          "identifier": "NikolaiRimskyKorsakovTheFlightOfTheBumbleBeeFrom8Mile",
+          "subject": "The Flight of the Bumble Bee",
+          "title": "Nikolai Rimsky Korsakov The Flight of the Bumble Bee (From 8 Mile)"
+        },
+        {
+          "collection": [
+            "78rpm",
+            "audio_music"
+          ],
+          "creator": "The Popular Jazz Archive",
+          "downloads": 82885,
+          "format": [
+            "Archive BitTorrent",
+            "Columbia Peaks",
+            "Item Tile",
+            "JPEG",
+            "JPEG Thumb",
+            "Metadata",
+            "Ogg Vorbis",
+            "PNG",
+            "Spectrogram",
+            "VBR MP3"
+          ],
+          "identifier": "PaulWhiteman1920-1935CompleteCollection",
+          "subject": [
+            "Paul Whiteman",
+            "78rpm",
+            "PJA-Complete"
+          ],
+          "title": "Paul Whiteman 1920-1935 Collection Part One (COMPLETE)"
+        },
+        {
+          "collection": [
+            "musopen"
+          ],
+          "creator": "Aaron Dunn",
+          "date": "2012-08-01T00:00:00Z",
+          "downloads": 25637,
+          "format": [
+            "Archive BitTorrent",
+            "Metadata",
+            "ZIP"
+          ],
+          "identifier": "musopen-lossless-dvd",
+          "subject": [
+            "Musopen",
+            "Classical",
+            "Public Domain"
+          ],
+          "title": "The Musopen Lossless DVD"
+        },
+        {
+          "collection": [
+            "album_recordings",
+            "vinyl_bostonpubliclibrary",
+            "audio_music",
+            "bop-street-records",
+            "unlockedrecordings",
+            "vinyl_john-rockwell_records",
+            "vinyl_archive-of-contemporary-music-records",
+            "vinyl_miscellaneous-records"
+          ],
+          "creator": [
+            "Nikolai Rimsky-Korsakov",
+            "The London Symphony Orchestra",
+            "Igor Markevitch"
+          ],
+          "date": "1963-01-01T00:00:00Z",
+          "downloads": 24066,
+          "format": [
+            "24bit Flac",
+            "Archive BitTorrent",
+            "Columbia Peaks",
+            "DjVuTXT",
+            "Djvu XML",
+            "Generic Raw Book Zip",
+            "Item Image",
+            "Item Tile",
+            "JSON",
+            "Metadata",
+            "OCR Page Index",
+            "OCR Search Text",
+            "Opus",
+            "PNG",
+            "Page Numbers JSON",
+            "Scandata",
+            "Scandata JSON",
+            "Segment Data",
+            "Single Page Processed JP2 ZIP",
+            "Spectrogram",
+            "Text PDF",
+            "VBR MP3",
+            "chOCR",
+            "hOCR"
+          ],
+          "identifier": "lp_scheherazade_nikolai-rimsky-korsakov-the-london-symphon_0",
+          "subject": "Classical",
+          "title": "Scheherazade"
+        },
+        {
+          "collection": [
+            "russian-techno",
+            "netlabels"
+          ],
+          "date": "2009-01-04T00:00:00Z",
+          "downloads": 7900,
+          "format": [
+            "Archive BitTorrent",
+            "Columbia Peaks",
+            "Essentia High GZ",
+            "Essentia Low GZ",
+            "Item Tile",
+            "JPEG",
+            "JPEG Thumb",
+            "Metadata",
+            "Ogg Vorbis",
+            "PNG",
+            "Spectrogram",
+            "VBR M3U",
+            "VBR MP3",
+            "VBR ZIP"
+          ],
+          "identifier": "Rtsw2SecondStrike",
+          "subject": [
+            "alex worm",
+            "mass fatality",
+            "vadz",
+            "postapocalyps pop",
+            "rabitza",
+            "techno",
+            "electro",
+            "russia"
+          ],
+          "title": "RTSW2: Various Artists - Second Strike"
+        },
+        {
+          "collection": [
+            "album_recordings",
+            "vinyl_bostonpubliclibrary",
+            "audio_music",
+            "vinyl_universityofillinoisaudioarchive",
+            "unlockedrecordings",
+            "vinyl_concordia-college-records",
+            "vinyl_uc-santa-barbara-records"
+          ],
+          "creator": [
+            "Nikolai Rimsky-Korsakov",
+            "Orkestar Beogradske Opere",
+            "Krešimir Baranović"
+          ],
+          "date": "1957-06-01T00:00:00Z",
+          "downloads": 4767,
+          "format": [
+            "24bit Flac",
+            "Archive BitTorrent",
+            "Columbia Peaks",
+            "DjVuTXT",
+            "Djvu XML",
+            "Generic Raw Book Zip",
+            "Item Image",
+            "Item Tile",
+            "JSON",
+            "Metadata",
+            "OCR Page Index",
+            "OCR Search Text",
+            "PNG",
+            "Page Numbers JSON",
+            "Scandata",
+            "Scandata JSON",
+            "Segment Data",
+            "Single Page Processed JP2 ZIP",
+            "Spectrogram",
+            "Text PDF",
+            "Unknown",
+            "VBR MP3",
+            "chOCR",
+            "hOCR"
+          ],
+          "identifier": "lp_snegurochka-the-snow-maiden_nikolai-rimskykorsakov-orkestar-beogradske",
+          "subject": [
+            "Classical",
+            "Romantic",
+            "Opera"
+          ],
+          "title": "Снегурочка = The Snow Maiden"
+        },
+        {
+          "collection": [
+            "78rpm",
+            "78rpm_mcneil",
+            "georgeblood",
+            "audio_music"
+          ],
+          "creator": [
+            "Gershwin",
+            "Paul Whiteman Orch.",
+            "Offenbach",
+            "Orch. Des Concerts Lamoureux",
+            "Herve",
+            "Delibes",
+            "Rimsky Korsakov",
+            "Varieton Concert Orch.",
+            "G. Walther",
+            "Dvorak",
+            "Mascagni",
+            "B. Silverman",
+            "Radio Zurich Orch.",
+            "Goehr",
+            "Tchaikovsky",
+            "American Artists Symphony Orch.",
+            "Strauss",
+            "Bern Symphony Orch.",
+            "Brahms",
+            "Walther",
+            "Waldteufel",
+            "Hausdoerter",
+            "Meyerbeer"
+          ],
+          "downloads": 3233,
+          "format": [
+            "24bit Flac",
+            "Archive BitTorrent",
+            "Columbia Peaks",
+            "DjVuTXT",
+            "Djvu XML",
+            "Generic Raw Book Zip",
+            "Intermediate ASR JSON",
+            "Item Image",
+            "Item Tile",
+            "JSON",
+            "Metadata",
+            "OCR Page Index",
+            "OCR Search Text",
+            "PNG",
+            "Page Numbers JSON",
+            "Scandata",
+            "Single Page Processed JP2 ZIP",
+            "Spectrogram",
+            "SubRip",
+            "Text PDF",
+            "VBR MP3",
+            "Web Video Text Tracks",
+            "Whisper ASR JSON",
+            "ZIP",
+            "chOCR",
+            "hOCR"
+          ],
+          "identifier": "78_great-moments-in-music_gershwin-paul-whiteman-orch.-offenbach-orch.-des-concerts-la_gbia0011424",
+          "subject": [
+            "78rpm",
+            "Instrumental"
+          ],
+          "title": "Great Moments In Music"
+        }
+      ]
+    }
+  }
+}

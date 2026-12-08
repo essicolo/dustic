@@ -1,0 +1,8 @@
+{
+  "request": "/metadata/animals_202412",
+  "recorded": "2026-12-08",
+  "status": 200,
+  "body": {
+    "is_dark": true
+  }
+}

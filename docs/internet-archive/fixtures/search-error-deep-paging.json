@@ -1,0 +1,8 @@
+{
+  "request": "/advancedsearch.php?q=mediatype%3Aaudio&rows=100&page=101&output=json&fl%5B%5D=identifier",
+  "recorded": "2026-12-08",
+  "status": 507,
+  "body": {
+    "error": "[DEEP_PAGING] Requested results would exceed the deep paging limit for this service, 10000 results; scraping is supported through the Scraping API, see https://archive.org/help/aboutsearch.htm  You may request any number of results at one time if you do NOT specify any page. For best results, do NOT specify any sort."
+  }
+}

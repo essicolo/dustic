@@ -4,6 +4,7 @@
 // advancedsearch will not rank for us (see docs/internet-archive).
 
 import type { SearchParams, SearchResult, Track, AudioQuality } from '$lib/types';
+import { iaRightsClause, rightsFilterActive } from '$lib/utils/license';
 import {
 	IA_BASE_URL,
 	IA_SEARCH_URL,
@@ -485,6 +486,7 @@ function buildSearchFilters(params: SearchParams): string {
 	}
 
 	filters += ` AND mediatype:audio`;
+	filters += iaRightsClause(params.rights);
 
 	if (collection.length > 0) {
 		filters += ` AND (${collection.map((c) => `collection:(${c})`).join(' OR ')})`;
@@ -619,7 +621,7 @@ export async function search(
 		urlParams.set('sort[]', 'date desc');
 	} else if (sort === 'downloads') {
 		urlParams.set('sort[]', 'downloads desc');
-	} else if (params.subject && !query?.trim()) {
+	} else if ((params.subject || rightsFilterActive(params.rights)) && !query?.trim()) {
 		// Browsing a genre with no search terms: there is no relevance to
 		// rank by, so the archive returns an arbitrary slice of tens of
 		// thousands of items. Popularity is the only signal available, and

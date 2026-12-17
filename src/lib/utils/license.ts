@@ -5,27 +5,23 @@
 // code per track (`cc-by-sa-4.0`, `cc0-1.0`, `lal-1.3`…) plus a copyright
 // line. Nothing is verified by either source: the uploader says so.
 //
-// The verdict answers one question, "can I put this under my video?", because
-// that is the use people asked about. Creative Commons 4.0 states that syncing
-// a sound recording to moving images always makes an adaptation, so a
-// No-Derivatives licence rules it out even when nothing is sold.
+// The result is described as permissions (share, use commercially, modify)
+// rather than as an answer for one kind of project. Note that under Creative
+// Commons 4.0, setting a recording to moving images always counts as a
+// modification, so a No-Derivatives licence rules out a film soundtrack.
 
-import type { Track } from '$lib/types';
+import type { Track, RightsFilter } from '$lib/types';
 
-export type LicenseVerdict =
-	/** Public domain or CC0: no conditions. */
-	| 'free'
-	/** BY / BY-SA / Art Libre: allowed with a credit. */
-	| 'credit'
-	/** BY-NC(-SA): allowed with a credit, never for anything commercial. */
-	| 'nonCommercial'
-	/** BY-ND, BY-NC-ND: a video is an adaptation, so no. */
-	| 'noDerivatives'
+export type LicenseKind =
+	/** Public domain mark or CC0: no conditions at all. */
+	| 'publicDomain'
+	/** A licence this module can read (Creative Commons, Art Libre). */
+	| 'open'
 	/** No licence stated, or one this module does not recognise. */
 	| 'unknown';
 
 export interface LicenseInfo {
-	verdict: LicenseVerdict;
+	kind: LicenseKind;
 	/** Short name, e.g. "CC BY-NC-SA 3.0". Absent when nothing is known. */
 	label?: string;
 	/** Where the licence text lives. */
@@ -39,7 +35,7 @@ export interface LicenseInfo {
 }
 
 const NONE: LicenseInfo = {
-	verdict: 'unknown',
+	kind: 'unknown',
 	attribution: false,
 	shareAlike: false,
 	nonCommercial: false,
@@ -69,7 +65,7 @@ function creativeCommons(parts: string, version: string | undefined, url: string
 	const shareAlike = flags.has('sa');
 	const ordered = ['by', 'nc', 'nd', 'sa'].filter((f) => flags.has(f)).join('-');
 	return {
-		verdict: noDerivatives ? 'noDerivatives' : nonCommercial ? 'nonCommercial' : 'credit',
+		kind: 'open',
 		label: `CC ${ordered.toUpperCase()}${version ? ` ${version}` : ''}`,
 		url,
 		attribution: true,
@@ -80,13 +76,20 @@ function creativeCommons(parts: string, version: string | undefined, url: string
 }
 
 function publicDomain(label: string, url: string): LicenseInfo {
-	return { ...NONE, verdict: 'free', label, url };
+	return { ...NONE, kind: 'publicDomain', label, url };
 }
 
 /** Read an Internet Archive `licenseurl`. */
 export function parseLicenseUrl(raw: string | undefined): LicenseInfo {
 	if (!raw) return NONE;
-	const url = raw.trim().replace(/^http:\/\//i, 'https://');
+	// A few uploaders pasted the URL percent-encoded.
+	let decoded = raw.trim();
+	try {
+		if (/^https?%3a/i.test(decoded)) decoded = decodeURIComponent(decoded);
+	} catch {
+		// keep it as given
+	}
+	const url = decoded.replace(/^http:\/\//i, 'https://');
 	const path = url.toLowerCase().replace(/^https?:\/\/(www\.)?/, '');
 
 	if (path.startsWith('creativecommons.org/publicdomain/zero')) {
@@ -114,7 +117,7 @@ export function parseFunkwhaleLicense(code: string | undefined | null): LicenseI
 	}
 	if (c.startsWith('lal')) {
 		return {
-			verdict: 'credit',
+			kind: 'open',
 			label: 'Licence Art Libre',
 			url: 'https://artlibre.org/licence/lal/',
 			attribution: true,
@@ -170,4 +173,51 @@ export function downloadFileName(
 		.trim()
 		.slice(0, 150);
 	return `${name || 'audio'}.${extension.replace(/^\./, '').toLowerCase()}`;
+}
+
+// ---- Search filter ----
+
+/** Whether any reuse condition is asked for. */
+export function rightsFilterActive(filter: RightsFilter | undefined): boolean {
+	return !!(filter && (filter.open || filter.commercial || filter.modify));
+}
+
+/**
+ * The same filter as an Internet Archive query clause.
+ *
+ * The search engine matches wildcards against the whole licenseurl, but a
+ * hyphen inside one fails the query (`*-nd*` errors), so the flags are matched
+ * as bare `nc` and `nd`. Neither appears anywhere else in a Creative Commons
+ * URL: checked 2026-12-17, CC items minus `*nc*` (867 090) plus `*by-nc*`
+ * (1 132 430) adds up to all CC items (2 002 357), give or take recent uploads.
+ */
+export function iaRightsClause(filter: RightsFilter | undefined): string {
+	if (!rightsFilterActive(filter)) return '';
+	let clause = ' AND licenseurl:*creativecommons.org*';
+	if (filter!.commercial) clause += ' AND NOT licenseurl:*nc*';
+	if (filter!.modify) clause += ' AND NOT licenseurl:*nd*';
+	return clause;
+}
+
+/** Whether a licence grants what the filter asks for. Unknown never does. */
+export function matchesRights(info: LicenseInfo, filter: RightsFilter | undefined): boolean {
+	if (!rightsFilterActive(filter)) return true;
+	if (info.kind === 'unknown') return false;
+	if (filter!.commercial && info.nonCommercial) return false;
+	if (filter!.modify && info.noDerivatives) return false;
+	return true;
+}
+
+/** `?rights=commercial,modify` and back. `open` alone is written as `open`. */
+export function rightsToParam(filter: RightsFilter | undefined): string {
+	if (!rightsFilterActive(filter)) return '';
+	const parts = (['commercial', 'modify'] as const).filter((k) => filter![k]);
+	return parts.length ? parts.join(',') : 'open';
+}
+
+export function rightsFromParam(value: string | null | undefined): RightsFilter {
+	const parts = new Set((value ?? '').split(',').map((p) => p.trim()));
+	const commercial = parts.has('commercial');
+	const modify = parts.has('modify');
+	return { open: commercial || modify || parts.has('open'), commercial, modify };
 }

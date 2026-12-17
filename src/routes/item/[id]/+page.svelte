@@ -66,7 +66,7 @@
 		? licenseForTrack(isFW ? tracks[0] : { identifier: itemId, metadata: itemMetadata ?? {} })
 		: null;
 	$: licenseLabel =
-		license?.verdict === 'free' && license.label === 'Public Domain' ? $_('rights.publicDomain') : license?.label;
+		license?.kind === 'publicDomain' && license.label === 'Public Domain' ? $_('rights.publicDomain') : license?.label;
 
 	async function loadItem() {
 		// A WebDAV file has no item page; links made before the player bar

@@ -2,6 +2,7 @@
 
 import type { Track, SearchParams, SearchResult } from '$lib/types';
 import { smartSearch as iaSearch, getTrack as iaGetTrack } from './internetArchive';
+import { licenseForTrack, matchesRights, rightsFilterActive } from '$lib/utils/license';
 import { search as fwSearch, getTrack as fwGetTrack, isFunkwhaleTrack } from './funkwhale';
 import { isWebDAVTrack, decodeIdentifier, buildTrack as buildWebDAVTrack, findLibrary } from './webdavLibrary';
 import { settings } from '$lib/stores/settings';
@@ -193,12 +194,19 @@ export async function unifiedSearch(
 	const iaItems = iaSettled?.status === 'fulfilled' ? iaSettled.value.items : [];
 	const iaTotal = iaSettled?.status === 'fulfilled' ? iaSettled.value.total : 0;
 
-	const fwItems = fwSettled?.status === 'fulfilled' ? fwSettled.value.items : [];
-	const fwTotal = fwSettled?.status === 'fulfilled' ? fwSettled.value.total : 0;
+	// FunkWhale has no licence filter in its search, so the page it returns is
+	// narrowed here. Its total then counts only what is shown.
+	const fwFound = fwSettled?.status === 'fulfilled' ? fwSettled.value.items : [];
+	const rightsOn = rightsFilterActive(params.rights);
+	const fwItems = rightsOn
+		? fwFound.filter((t) => matchesRights(licenseForTrack(t), params.rights))
+		: fwFound;
+	const fwTotal = rightsOn ? fwItems.length : fwSettled?.status === 'fulfilled' ? fwSettled.value.total : 0;
 	// FunkWhale reports its own page count, because with several instances
 	// the sum of their totals over-counts: every page queries all of them.
+	// Filtered, its pages are mostly empty: don't promise more of them.
 	const fwPages =
-		fwSettled?.status === 'fulfilled'
+		fwSettled?.status === 'fulfilled' && !rightsOn
 			? (fwSettled.value.pageCount ?? Math.ceil(fwTotal / (params.pageSize || 50)))
 			: 0;
 

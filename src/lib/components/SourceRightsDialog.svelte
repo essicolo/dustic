@@ -12,17 +12,15 @@
 		sourcePageUrl,
 		downloadFileName,
 		type LicenseInfo,
-		type LicenseVerdict
+		type LicenseKind
 	} from '$lib/utils/license';
 	import type { Track } from '$lib/types';
 	import Icon from './Icon.svelte';
 	import { _ } from '$lib/i18n';
 
-	const VERDICT: Record<LicenseVerdict, { icon: string; tone: string }> = {
-		free: { icon: 'solar:check-circle-linear', tone: 'text-success' },
-		credit: { icon: 'solar:check-circle-linear', tone: 'text-success' },
-		nonCommercial: { icon: 'solar:danger-triangle-linear', tone: 'text-warning' },
-		noDerivatives: { icon: 'solar:forbidden-circle-linear', tone: 'text-error' },
+	const KIND: Record<LicenseKind, { icon: string; tone: string }> = {
+		publicDomain: { icon: 'solar:check-circle-linear', tone: 'text-success' },
+		open: { icon: 'solar:document-text-linear', tone: 'text-base-content' },
 		unknown: { icon: 'solar:question-circle-linear', tone: 'text-base-content/70' }
 	};
 
@@ -36,9 +34,19 @@
 	let requested = $derived($sourceDialog);
 	let sourceUrl = $derived(track ? sourcePageUrl(track) : undefined);
 	let licenseName = $derived(
-		info?.verdict === 'free' && info.label === 'Public Domain' ? $_('rights.publicDomain') : info?.label
+		info?.kind === 'publicDomain' && info.label === 'Public Domain' ? $_('rights.publicDomain') : info?.label
 	);
-	let needsCredit = $derived(!!info && info.verdict !== 'noDerivatives');
+	let needsCredit = $derived(!!info && info.kind !== 'unknown');
+	// What an open licence grants, one line each.
+	let permissions = $derived(
+		info?.kind === 'open'
+			? [
+					{ key: 'share', allowed: true },
+					{ key: 'commercial', allowed: !info.nonCommercial },
+					{ key: 'modify', allowed: !info.noDerivatives }
+				]
+			: []
+	);
 	let credit = $derived(
 		track && info
 			? $_(licenseName ? 'rights.creditLine' : 'rights.creditLineNoLicense', {
@@ -167,32 +175,59 @@
 			{:else if failed || !info}
 				<p class="mt-4 text-sm text-error">{$_('rights.loadFailed')}</p>
 			{:else}
-				{@const v = VERDICT[info.verdict]}
-				<!-- Licence and what it means for a video -->
-				<section class="mt-4 border border-base-300 p-3" data-testid="source-verdict" data-verdict={info.verdict}>
+				{@const k = KIND[info.kind]}
+				<!-- Licence and what it allows -->
+				<section class="mt-4 border border-base-300 p-3" data-testid="source-license" data-kind={info.kind}>
 					<div class="flex items-start gap-3">
-						<Icon icon={v.icon} width="24" class="{v.tone} shrink-0 mt-0.5" />
-						<div class="min-w-0">
-							<p class="font-semibold">{$_(`rights.verdict.${info.verdict}.title`)}</p>
-							<p class="text-sm text-base-content/70 mt-1">
-								{$_(
-									info.verdict === 'unknown' && info.label
-										? 'rights.verdict.unrecognized'
-										: `rights.verdict.${info.verdict}.body`
-								)}
-							</p>
-							{#if info.shareAlike && info.verdict !== 'noDerivatives'}
-								<p class="text-sm text-base-content/70 mt-1">{$_('rights.shareAlike')}</p>
-							{/if}
-							{#if licenseName}
-								<p class="text-sm mt-2">
-									{$_('rights.license')}
+						<Icon icon={k.icon} width="24" class="{k.tone} shrink-0 mt-0.5" />
+						<div class="min-w-0 flex-1">
+							<p class="font-semibold">
+								{#if info.kind === 'open' && licenseName}
 									{#if info.url}
 										<a href={info.url} target="_blank" rel="noopener noreferrer" class="link">{licenseName}</a>
 									{:else}
 										{licenseName}
 									{/if}
+								{:else}
+									{$_(`rights.kind.${info.kind}.title`)}
+								{/if}
+							</p>
+							{#if info.kind === 'open'}
+								<ul class="mt-2 space-y-1 text-sm" data-testid="source-permissions">
+									{#each permissions as p (p.key)}
+										<li class="flex items-start gap-2" data-allowed={p.allowed}>
+											<Icon
+												icon={p.allowed ? 'solar:check-circle-linear' : 'solar:forbidden-circle-linear'}
+												width="18"
+												class="{p.allowed ? 'text-success' : 'text-error'} shrink-0 mt-px"
+											/>
+											<span>
+												{$_(`rights.permission.${p.key}.${p.allowed ? 'yes' : 'no'}`)}
+												{#if p.key === 'modify'}
+													<span class="text-base-content/60">{$_('rights.permission.modify.examples')}</span>
+												{/if}
+											</span>
+										</li>
+									{/each}
+								</ul>
+								<p class="mt-2 text-sm text-base-content/70">{$_('rights.condition.credit')}</p>
+								{#if info.shareAlike && !info.noDerivatives}
+									<p class="mt-1 text-sm text-base-content/70">{$_('rights.condition.shareAlike')}</p>
+								{/if}
+							{:else}
+								<p class="text-sm text-base-content/70 mt-1">
+									{$_(
+										info.kind === 'unknown' && info.label
+											? 'rights.kind.unrecognized'
+											: `rights.kind.${info.kind}.body`
+									)}
 								</p>
+								{#if info.label && info.url}
+									<p class="text-sm mt-2">
+										{$_('rights.license')}
+										<a href={info.url} target="_blank" rel="noopener noreferrer" class="link">{licenseName}</a>
+									</p>
+								{/if}
 							{/if}
 							{#if info.rightsText}
 								<p class="text-sm mt-2 break-words">
@@ -204,7 +239,7 @@
 					</div>
 				</section>
 
-				<!-- Credit, ready to paste into the end titles -->
+				<!-- Credit, ready to paste -->
 				{#if needsCredit}
 					<section class="mt-4">
 						<h4 class="text-sm font-semibold">{$_('rights.creditHeader')}</h4>
@@ -231,7 +266,7 @@
 					{#if files.length === 0}
 						<p class="mt-1 text-sm text-base-content/70">{$_('rights.noFiles')}</p>
 					{:else}
-						<ul class="mt-1 divide-y divide-base-300 border-y border-base-300">
+						<ul class="mt-1 divide-y divide-base-300 border-y border-base-300" data-testid="source-files">
 							{#each files as file (file.url)}
 								<li class="flex items-center gap-3 py-2">
 									<div class="flex-1 min-w-0 text-sm">

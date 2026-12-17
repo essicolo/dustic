@@ -338,6 +338,18 @@
 			"playlist": "In a playlist",
 			"history": "Played",
 			"webdav": "WebDAV"
+		},
+		"rights": {
+			"header": "Reuse",
+			"open": "Open licence declared",
+			"commercial": "Commercial use allowed",
+			"modify": "Modification allowed",
+			"hint": "Based on the licence the source declares. Most recordings declare none.",
+			"badgeOpen": "Open licence",
+			"badgeConditions": "Open licence: {conditions}",
+			"commercialShort": "commercial",
+			"modifyShort": "modifiable",
+			"clear": "Remove the licence filter"
 		}
 	},
 	"browseType": {
@@ -804,30 +816,6 @@
 		"publicDomain": "Public domain",
 		"license": "Licence:",
 		"rightsText": "Uploader's note:",
-		"verdict": {
-			"free": {
-				"title": "Free to use",
-				"body": "Public domain: no conditions, in a video or anywhere else. A credit is still a kind gesture."
-			},
-			"credit": {
-				"title": "Usable with a credit",
-				"body": "Allowed in a video, including a commercial one, as long as the title, artist, source and licence appear in the credits."
-			},
-			"nonCommercial": {
-				"title": "Non-commercial use only",
-				"body": "Allowed with a credit in a class project, a school festival or an unmonetised upload. Not in a monetised video, an ad or anything sold."
-			},
-			"noDerivatives": {
-				"title": "Not in a video",
-				"body": "This licence forbids changes, and putting music under images counts as one. Listening and sharing the file as-is remain allowed."
-			},
-			"unknown": {
-				"title": "Rights unknown",
-				"body": "The source states no licence. Treat the recording as protected: using it in a video needs the rights holders' permission."
-			},
-			"unrecognized": "This licence is not one Dustic knows how to read. Read it before using the recording."
-		},
-		"shareAlike": "Share-alike: a video that uses it must be published under the same licence.",
 		"creditHeader": "Credit",
 		"creditLine": "\"{title}\"{hasAlbum, select, yes { ({album})} other {}} by {artist}, {url}, {license}",
 		"creditLineNoLicense": "\"{title}\"{hasAlbum, select, yes { ({album})} other {}} by {artist}, {url}",
@@ -838,9 +826,42 @@
 		"noFiles": "No downloadable file for this track.",
 		"original": "original",
 		"save": "Save",
-		"formatHint": "The original suits video editing best. MP3 is lighter.",
+		"formatHint": "The original keeps full quality, best for editing. MP3 is lighter.",
 		"downloadFailed": "Could not download the file. Try again, or get it from the source page.",
-		"disclaimer": "The licence is whatever the uploader declared; nobody checks it. For a public screening, confirm with the source.",
-		"viewSource": "Source page"
+		"disclaimer": "The licence is whatever the uploader declared; nobody checks it. Before a public or commercial use, confirm with the source.",
+		"viewSource": "Source page",
+		"kind": {
+			"publicDomain": {
+				"title": "Public domain",
+				"body": "No conditions: you may share it, modify it and use it commercially. A credit is still a kind gesture."
+			},
+			"open": {
+				"title": "Open licence"
+			},
+			"unknown": {
+				"title": "Rights unknown",
+				"body": "The source states no licence. Treat the recording as protected: any reuse beyond listening needs the rights holders’ permission."
+			},
+			"unrecognized": "Dustic cannot read this licence. Read it before reusing the recording."
+		},
+		"permission": {
+			"share": {
+				"yes": "Share and redistribute as-is",
+				"no": "Sharing not allowed"
+			},
+			"commercial": {
+				"yes": "Commercial use allowed",
+				"no": "Non-commercial use only"
+			},
+			"modify": {
+				"yes": "Modification allowed",
+				"no": "No modification",
+				"examples": "(remix, edit, setting it to images)"
+			}
+		},
+		"condition": {
+			"credit": "Condition: credit the work, the artist, the source and the licence.",
+			"shareAlike": "Share-alike: anything made from it must be published under the same licence."
+		}
 	}
 }

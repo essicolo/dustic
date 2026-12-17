@@ -796,5 +796,51 @@
 		"removeFailed": "Impossible de supprimer le téléchargement",
 		"restoreFailed": "Impossible de restaurer le téléchargement",
 		"failed": "{count, plural, one {# téléchargement a échoué} other {# téléchargements ont échoué}}"
+	},
+	"rights": {
+		"title": "Source et droits",
+		"menu": "Source et droits",
+		"loadFailed": "Impossible de joindre la source. Vérifiez votre connexion et réessayez.",
+		"publicDomain": "Domaine public",
+		"license": "Licence :",
+		"rightsText": "Note de la personne qui a mis le fichier en ligne :",
+		"verdict": {
+			"free": {
+				"title": "Libre d'utilisation",
+				"body": "Domaine public : aucune condition, dans une vidéo comme ailleurs. Un crédit reste une belle attention."
+			},
+			"credit": {
+				"title": "Utilisable avec un crédit",
+				"body": "Permis dans une vidéo, même commerciale, à condition de nommer le titre, l'artiste, la source et la licence au générique."
+			},
+			"nonCommercial": {
+				"title": "Usage non commercial seulement",
+				"body": "Permis avec un crédit dans un projet scolaire, un festival étudiant ou une mise en ligne non monétisée. Pas dans une vidéo monétisée, une publicité ou un produit vendu."
+			},
+			"noDerivatives": {
+				"title": "Pas dans une vidéo",
+				"body": "Cette licence interdit les modifications, et placer une musique sur des images en est une. L'écoute et le partage du fichier tel quel restent permis."
+			},
+			"unknown": {
+				"title": "Droits inconnus",
+				"body": "La source n'indique aucune licence. Considérez l'enregistrement comme protégé : l'utiliser dans une vidéo demande l'accord des ayants droit."
+			},
+			"unrecognized": "Dustic ne sait pas interpréter cette licence. Lisez-la avant d'utiliser l'enregistrement."
+		},
+		"shareAlike": "Partage à l'identique : une vidéo qui l'utilise doit être publiée sous la même licence.",
+		"creditHeader": "Crédit",
+		"creditLine": "« {title} »{hasAlbum, select, yes { ({album})} other {}}, {artist}, {url}, licence {license}",
+		"creditLineNoLicense": "« {title} »{hasAlbum, select, yes { ({album})} other {}}, {artist}, {url}",
+		"copyCredit": "Copier le crédit",
+		"creditCopied": "Crédit copié",
+		"copyFailed": "Copie impossible. Sélectionnez plutôt le texte.",
+		"filesHeader": "Fichier",
+		"noFiles": "Aucun fichier téléchargeable pour cette piste.",
+		"original": "original",
+		"save": "Enregistrer",
+		"formatHint": "L'original convient mieux au montage vidéo. Le MP3 est plus léger.",
+		"downloadFailed": "Échec du téléchargement. Réessayez, ou récupérez le fichier depuis la page source.",
+		"disclaimer": "La licence est celle déclarée par la personne qui a mis le fichier en ligne, sans vérification. Pour une projection publique, confirmez auprès de la source.",
+		"viewSource": "Page source"
 	}
 }

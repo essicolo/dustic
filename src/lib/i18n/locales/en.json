@@ -796,5 +796,51 @@
 		"removeFailed": "Could not remove the download",
 		"restoreFailed": "Could not restore the download",
 		"failed": "{count, plural, one {# download failed} other {# downloads failed}}"
+	},
+	"rights": {
+		"title": "Source & rights",
+		"menu": "Source & rights",
+		"loadFailed": "Could not reach the source. Check your connection and try again.",
+		"publicDomain": "Public domain",
+		"license": "Licence:",
+		"rightsText": "Uploader's note:",
+		"verdict": {
+			"free": {
+				"title": "Free to use",
+				"body": "Public domain: no conditions, in a video or anywhere else. A credit is still a kind gesture."
+			},
+			"credit": {
+				"title": "Usable with a credit",
+				"body": "Allowed in a video, including a commercial one, as long as the title, artist, source and licence appear in the credits."
+			},
+			"nonCommercial": {
+				"title": "Non-commercial use only",
+				"body": "Allowed with a credit in a class project, a school festival or an unmonetised upload. Not in a monetised video, an ad or anything sold."
+			},
+			"noDerivatives": {
+				"title": "Not in a video",
+				"body": "This licence forbids changes, and putting music under images counts as one. Listening and sharing the file as-is remain allowed."
+			},
+			"unknown": {
+				"title": "Rights unknown",
+				"body": "The source states no licence. Treat the recording as protected: using it in a video needs the rights holders' permission."
+			},
+			"unrecognized": "This licence is not one Dustic knows how to read. Read it before using the recording."
+		},
+		"shareAlike": "Share-alike: a video that uses it must be published under the same licence.",
+		"creditHeader": "Credit",
+		"creditLine": "\"{title}\"{hasAlbum, select, yes { ({album})} other {}} by {artist}, {url}, {license}",
+		"creditLineNoLicense": "\"{title}\"{hasAlbum, select, yes { ({album})} other {}} by {artist}, {url}",
+		"copyCredit": "Copy the credit",
+		"creditCopied": "Credit copied",
+		"copyFailed": "Could not copy. Select the text instead.",
+		"filesHeader": "File",
+		"noFiles": "No downloadable file for this track.",
+		"original": "original",
+		"save": "Save",
+		"formatHint": "The original suits video editing best. MP3 is lighter.",
+		"downloadFailed": "Could not download the file. Try again, or get it from the source page.",
+		"disclaimer": "The licence is whatever the uploader declared; nobody checks it. For a public screening, confirm with the source.",
+		"viewSource": "Source page"
 	}
 }

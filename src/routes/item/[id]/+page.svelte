@@ -17,6 +17,8 @@
 	import AudioCard from '$lib/components/AudioCard.svelte';
 	import { onMount } from 'svelte';
 	import { shareTrack } from '$lib/utils/share';
+	import { openSourceDialog } from '$lib/stores/sourceDialog';
+	import { licenseForTrack } from '$lib/utils/license';
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
 	import { browser } from '$app/environment';
@@ -59,6 +61,12 @@
 	});
 
 	$: isFW = isFunkwhaleTrack(itemId);
+	// IA licences are per item; a FunkWhale page shows its first track's.
+	$: license = tracks[0]
+		? licenseForTrack(isFW ? tracks[0] : { identifier: itemId, metadata: itemMetadata ?? {} })
+		: null;
+	$: licenseLabel =
+		license?.verdict === 'free' && license.label === 'Public Domain' ? $_('rights.publicDomain') : license?.label;
 
 	async function loadItem() {
 		// A WebDAV file has no item page; links made before the player bar
@@ -286,6 +294,18 @@
 							<span>{itemMetadata.date}</span>
 						</div>
 					{/if}
+					{#if licenseLabel}
+						<button
+							type="button"
+							class="flex items-center gap-2 hover:text-primary transition-colors"
+							on:click={() => openSourceDialog(tracks[0])}
+							title={$_('rights.menu')}
+							data-testid="item-license"
+						>
+							<Icon icon="solar:copyright-linear" width="16" />
+							<span>{licenseLabel}</span>
+						</button>
+					{/if}
 					{#if itemMetadata.language}
 						<div class="flex items-center gap-2">
 							<Icon icon="solar:global-bold" width="16" />
@@ -332,6 +352,15 @@
 							class={isFavorite ? 'text-primary' : ''}
 							width="24"
 						/>
+					</button>
+					<button
+						on:click={() => openSourceDialog(tracks[0])}
+						class="btn btn-ghost btn-circle"
+						title={$_('rights.menu')}
+						aria-label={$_('rights.menu')}
+						data-testid="item-source-info"
+					>
+						<Icon icon="solar:document-text-linear" width="24" />
 					</button>
 					<button
 						on:click={() => handleShare(tracks[0])}

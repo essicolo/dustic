@@ -9,6 +9,7 @@
 	import UpdateNotification from '$lib/components/UpdateNotification.svelte';
 	import Notifications from '$lib/components/Notifications.svelte';
 	import DownloadDialog from '$lib/components/DownloadDialog.svelte';
+	import SourceRightsDialog from '$lib/components/SourceRightsDialog.svelte';
 	import QueueContent from '$lib/components/Queue/QueueContent.svelte';
 	import { queuePanelOpen } from '$lib/stores/queuePanel';
 	import { DEFAULT_FUNKWHALE_INSTANCES } from '$lib/utils/constants';
@@ -345,6 +346,7 @@
 <!-- Transient messages, mounted once for the whole app -->
 <Notifications />
 <DownloadDialog />
+<SourceRightsDialog />
 
 <!-- First-launch theme picker -->
 {#if showThemePicker}

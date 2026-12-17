@@ -22,6 +22,7 @@
 	import { getAllTracks, getThumbnailUrl } from '$lib/services/internetArchive';
 	import { unifiedGetTrack as getTrack } from '$lib/services/sources';
 	import { shareTrack } from '$lib/utils/share';
+	import { openSourceDialog, hasSourceInfo } from '$lib/stores/sourceDialog';
 	import { getThumbnailFor } from '$lib/services/thumbnails';
 	import { fetchAudioMetadata, type AudioMetadata } from '$lib/services/audioMetadata';
 	import { decodeIdentifier as decodeWebDAVIdentifier, findLibrary as findWebDAVLibrary } from '$lib/services/webdavLibrary';
@@ -365,6 +366,18 @@
 		notifications[result.success ? 'info' : 'error'](result.messageKey);
 	}
 
+	async function handleSourceInfo(e: Event) {
+		e.stopPropagation();
+		showActions = false;
+		// An album's licence is the item's; its first track stands for it.
+		const resolved = await ensureTracks().catch(() => []);
+		if (!resolved?.[0]) {
+			notifications.error('errors.tracksFailed');
+			return;
+		}
+		openSourceDialog(resolved[0]);
+	}
+
 	function handleToggleFavorite(e: Event) {
 		e.stopPropagation();
 		showActions = false;
@@ -594,6 +607,14 @@
 										{$_('components.audioCard.share')}
 									</button>
 								</li>
+								{#if hasSourceInfo(item.identifier)}
+									<li>
+										<button type="button" on:click={handleSourceInfo} class="flex items-center w-full text-left" data-testid="source-info">
+											<Icon icon="solar:document-text-linear" width="20" />
+											{$_('rights.menu')}
+										</button>
+									</li>
+								{/if}
 								<li>
 									<button type="button" on:click|stopPropagation={() => (showPlaylistSelector = !showPlaylistSelector)} class="flex items-center w-full text-left">
 										<Icon icon="mdi:playlist-plus" width="20" />

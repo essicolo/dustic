@@ -217,6 +217,84 @@ async function decompressGzip(blob: Blob): Promise<string> {
 	return decompressed;
 }
 
+type IAFile = IAMetadataResponse['files'][number];
+
+/** An audio file of the item, not a sidecar or a macOS resource fork. */
+function isAudioFile(file: IAFile): boolean {
+	if (!file.name || !file.format) return false;
+
+	const format = file.format.toLowerCase();
+	const name = file.name.toLowerCase();
+
+	// Exclude Mac OS metadata files
+	// __MACOSX folders contain resource forks and metadata
+	if (file.name.includes('__MACOSX/')) return false;
+
+	// Files starting with ._ are Mac OS resource fork files
+	const filename = file.name.split('/').pop() || '';
+	if (filename.startsWith('._')) return false;
+
+	// Check if format matches known audio formats
+	if (AUDIO_FORMATS.includes(format)) return true;
+
+	// Also check file extension as fallback
+	const ext = name.split('.').pop() || '';
+	return AUDIO_FORMATS.includes(ext);
+}
+
+export interface FileDownloadOption {
+	filename: string;
+	/** IA's own format name, e.g. "VBR MP3", "Flac", "24bit Flac". */
+	format: string;
+	extension: string;
+	size?: number;
+	/** The file as uploaded, before IA made its derivatives. */
+	original: boolean;
+	url: string;
+}
+
+/**
+ * Every format the archive holds for one track: the uploaded original and the
+ * derivatives made from it. Playback picks one by the quality setting; for
+ * editing a film people want to choose, usually the lossless original.
+ */
+export function downloadOptionsFor(
+	identifier: string,
+	files: IAMetadataResponse['files'],
+	filename: string
+): FileDownloadOption[] {
+	const audio = files.filter(isAudioFile);
+	const byName = new Map(audio.map((f) => [f.name, f]));
+	const stem = (name: string) => name.replace(/\.[^./]+$/, '');
+
+	// Walk derivative → original, so a derivative of a derivative still groups.
+	let root = byName.get(filename);
+	for (let hops = 0; root && typeof root.original === 'string' && byName.has(root.original) && hops < 5; hops++) {
+		root = byName.get(root.original);
+	}
+	const rootName = root?.name ?? filename;
+	const stems = new Set([stem(rootName), stem(filename)]);
+
+	const options = audio
+		.filter((f) => f.name === rootName || f.original === rootName || stems.has(stem(f.name)))
+		.map((f) => {
+			const size = Number(f.size);
+			return {
+				filename: f.name,
+				format: f.format,
+				extension: (f.name.split('.').pop() || 'mp3').toLowerCase(),
+				size: Number.isFinite(size) && size > 0 ? size : undefined,
+				original: f.source === 'original',
+				url: `${IA_DOWNLOAD_URL}/${identifier}/${f.name.split('/').map(encodeURIComponent).join('/')}`
+			};
+		});
+
+	// The original first, then the lighter files.
+	return options.sort(
+		(a, b) => Number(b.original) - Number(a.original) || (a.size ?? Infinity) - (b.size ?? Infinity)
+	);
+}
+
 /**
  * Get all audio files from an item's file list, sorted by quality preference and filename
  */
@@ -230,28 +308,7 @@ export function getAllAudioFiles(
 }[] {
 	const formatPriority = getFormatPriority(quality);
 
-	// Filter for audio files - be more permissive
-	const audioFiles = files.filter((file) => {
-		if (!file.name || !file.format) return false;
-
-		const format = file.format.toLowerCase();
-		const name = file.name.toLowerCase();
-
-		// Exclude Mac OS metadata files
-		// __MACOSX folders contain resource forks and metadata
-		if (file.name.includes('__MACOSX/')) return false;
-
-		// Files starting with ._ are Mac OS resource fork files
-		const filename = file.name.split('/').pop() || '';
-		if (filename.startsWith('._')) return false;
-
-		// Check if format matches known audio formats
-		if (AUDIO_FORMATS.includes(format)) return true;
-
-		// Also check file extension as fallback
-		const ext = name.split('.').pop() || '';
-		return AUDIO_FORMATS.includes(ext);
-	});
+	const audioFiles = files.filter(isAudioFile);
 
 	if (audioFiles.length === 0) {
 		console.warn('No audio files found in:', files.map(f => `${f.name} (${f.format})`));

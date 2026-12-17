@@ -120,6 +120,16 @@ export interface UserProfile {
 	lastPlayedPosition?: number; // Position in seconds when app closed
 }
 
+/** Reuse conditions a search result must meet, per its declared licence. */
+export interface RightsFilter {
+	/** Any licence that can be read (Creative Commons, public domain…). */
+	open?: boolean;
+	/** Excludes NonCommercial licences. */
+	commercial?: boolean;
+	/** Excludes NoDerivatives licences. */
+	modify?: boolean;
+}
+
 export interface SearchParams {
 	/** A search the user typed: order by where the words appear (see ia/ranked.ts). */
 	ranked?: boolean;
@@ -133,6 +143,7 @@ export interface SearchParams {
 	pageSize?: number;
 	contentType?: string; // 'music' | 'podcasts' | 'audiobooks' | 'radio'
 	tag?: string; // genre/style tag chosen in the UI
+	rights?: RightsFilter;
 	subject?: string; // resolved from `tag`: filters IA's subject field
 	creator?: string; // Filter by creator/artist name (used for "search by artist")
 	sources?: {

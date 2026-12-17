@@ -338,6 +338,18 @@
 			"playlist": "Dans une liste",
 			"history": "Écouté",
 			"webdav": "WebDAV"
+		},
+		"rights": {
+			"header": "Réutilisation",
+			"open": "Licence libre déclarée",
+			"commercial": "Usage commercial permis",
+			"modify": "Modification permise",
+			"hint": "Selon la licence déclarée par la source. La plupart des enregistrements n’en déclarent aucune.",
+			"badgeOpen": "Licence libre",
+			"badgeConditions": "Licence libre : {conditions}",
+			"commercialShort": "commercial",
+			"modifyShort": "modifiable",
+			"clear": "Retirer le filtre de licence"
 		}
 	},
 	"browseType": {
@@ -796,5 +808,60 @@
 		"removeFailed": "Impossible de supprimer le téléchargement",
 		"restoreFailed": "Impossible de restaurer le téléchargement",
 		"failed": "{count, plural, one {# téléchargement a échoué} other {# téléchargements ont échoué}}"
+	},
+	"rights": {
+		"title": "Source et droits",
+		"menu": "Source et droits",
+		"loadFailed": "Impossible de joindre la source. Vérifiez votre connexion et réessayez.",
+		"publicDomain": "Domaine public",
+		"license": "Licence :",
+		"rightsText": "Note de la personne qui a mis le fichier en ligne :",
+		"creditHeader": "Crédit",
+		"creditLine": "« {title} »{hasAlbum, select, yes { ({album})} other {}}, {artist}, {url}, licence {license}",
+		"creditLineNoLicense": "« {title} »{hasAlbum, select, yes { ({album})} other {}}, {artist}, {url}",
+		"copyCredit": "Copier le crédit",
+		"creditCopied": "Crédit copié",
+		"copyFailed": "Copie impossible. Sélectionnez plutôt le texte.",
+		"filesHeader": "Fichier",
+		"noFiles": "Aucun fichier téléchargeable pour cette piste.",
+		"original": "original",
+		"save": "Enregistrer",
+		"formatHint": "L'original garde toute la qualité, idéal pour le montage. Le MP3 est plus léger.",
+		"downloadFailed": "Échec du téléchargement. Réessayez, ou récupérez le fichier depuis la page source.",
+		"disclaimer": "La licence est celle déclarée par la personne qui a mis le fichier en ligne, sans vérification. Avant un usage public ou commercial, confirmez auprès de la source.",
+		"viewSource": "Page source",
+		"kind": {
+			"publicDomain": {
+				"title": "Domaine public",
+				"body": "Aucune condition : vous pouvez le partager, le modifier et l’utiliser commercialement. Un crédit reste une belle attention."
+			},
+			"open": {
+				"title": "Licence libre"
+			},
+			"unknown": {
+				"title": "Droits inconnus",
+				"body": "La source n’indique aucune licence. Considérez l’enregistrement comme protégé : toute réutilisation au-delà de l’écoute demande l’accord des ayants droit."
+			},
+			"unrecognized": "Dustic ne sait pas interpréter cette licence. Lisez-la avant de réutiliser l’enregistrement."
+		},
+		"permission": {
+			"share": {
+				"yes": "Partage et redistribution tels quels",
+				"no": "Partage interdit"
+			},
+			"commercial": {
+				"yes": "Usage commercial permis",
+				"no": "Usage non commercial seulement"
+			},
+			"modify": {
+				"yes": "Modification permise",
+				"no": "Aucune modification",
+				"examples": "(remix, montage, synchronisation à des images)"
+			}
+		},
+		"condition": {
+			"credit": "Condition : créditer l’œuvre, l’artiste, la source et la licence.",
+			"shareAlike": "Partage à l’identique : toute création qui en découle doit être publiée sous la même licence."
+		}
 	}
 }

@@ -38,11 +38,14 @@
 	import { debounce, batchExecute } from '$lib/utils/throttle';
 	import { browser } from '$app/environment';
 	import { _ } from '$lib/i18n';
+	import { rightsFilterActive, rightsFromParam, rightsToParam } from '$lib/utils/license';
+	import type { RightsFilter } from '$lib/types';
 
 	let searchQuery = '';
 	let selectedContentType = '';
 	let selectedTag = '';
 	let sortBy: 'relevance' | 'date' | 'downloads' = 'relevance';
+	let rights: RightsFilter = {};
 	let sourceIA = $settings.iaEnabled !== false;
 	let sourceFW = true;
 	let currentPage = 1;
@@ -68,13 +71,14 @@
 			const artist = urlParams.get('artist');
 			const ct = urlParams.get('type');
 			const tag = urlParams.get('tag');
+			if (urlParams.has('rights')) rights = rightsFromParam(urlParams.get('rights'));
 			if (ct) selectedContentType = ct;
 			if (tag) selectedTag = tag;
 			// A clicked artist name is an ordinary search for that name.
 			if (artist || q) {
 				searchQuery = (artist || q)!;
 				handleSearch();
-			} else if (ct || tag) {
+			} else if (ct || tag || rightsFilterActive(rights)) {
 				// A bookmarked or shared browse link. Selecting a tab or a
 				// genre in the app runs a search, but arriving on the same
 				// state by URL only set the variables and left the page
@@ -123,14 +127,15 @@
 		const seq = ++searchSeq;
 		// A different question starts at its first page: page 3 of the previous
 		// one may not exist in this one.
-		const asked = JSON.stringify([searchQuery.trim(), selectedContentType, selectedTag, sortBy]);
+		const asked = JSON.stringify([searchQuery.trim(), selectedContentType, selectedTag, sortBy, rightsToParam(rights)]);
 		if (asked !== lastAsked) currentPage = 1;
 		lastAsked = asked;
 		// Stop paying for the answer to a query nobody is waiting for.
 		inFlight?.abort();
 		inFlight = new AbortController();
 
-		const hasFilters = selectedContentType || selectedTag;
+		// A licence filter alone browses the most listened open recordings.
+		const hasFilters = selectedContentType || selectedTag || rightsFilterActive(rights);
 		if (!searchQuery.trim() && !hasFilters) {
 			results = [];
 			totalResults = 0;
@@ -179,6 +184,9 @@
 		}
 		if (selectedTag) {
 			params.tag = selectedTag;
+		}
+		if (rightsFilterActive(rights)) {
+			params.rights = rights;
 		}
 
 		try {
@@ -256,12 +264,14 @@
 		url.searchParams.delete('artist');
 		url.searchParams.delete('type');
 		url.searchParams.delete('tag');
+		url.searchParams.delete('rights');
 		// Set current state
 		if (searchQuery.trim()) {
 			url.searchParams.set('q', searchQuery.trim());
 		}
 		if (selectedContentType) url.searchParams.set('type', selectedContentType);
 		if (selectedTag) url.searchParams.set('tag', selectedTag);
+		if (rightsFilterActive(rights)) url.searchParams.set('rights', rightsToParam(rights));
 		goto(url.pathname + url.search, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
@@ -348,8 +358,21 @@
 		selectedContentType = '';
 		selectedTag = '';
 		sortBy = 'relevance';
+		rights = {};
 		currentPage = 1;
-		if (searchQuery.trim()) handleSearch();
+		handleSearch();
+	}
+
+	// Commercial use or modification both require a readable licence, so they
+	// tick "open licence" too; unticking it clears them.
+	function setRights(key: keyof RightsFilter, checked: boolean) {
+		if (key === 'open') {
+			rights = checked ? { ...rights, open: true } : {};
+		} else {
+			rights = { ...rights, [key]: checked, open: checked || rights.open };
+		}
+		currentPage = 1;
+		handleSearch();
 	}
 
 	function toggleFilters() {
@@ -376,7 +399,7 @@
 	}
 
 	$: totalPages = pageCount || Math.ceil(totalResults / pageSize);
-	$: hasActiveFilters = selectedContentType !== '' || selectedTag !== '' || sortBy !== 'relevance' || !sourceIA || !sourceFW;
+	$: hasActiveFilters = selectedContentType !== '' || selectedTag !== '' || sortBy !== 'relevance' || !sourceIA || !sourceFW || rightsFilterActive(rights);
 	$: activeTags = CONTENT_TYPES.find((ct) => ct.id === selectedContentType)?.tags ?? [];
 
 	// Genre chips are a way to browse, not a way to refine. They filter on
@@ -488,6 +511,21 @@
 					<button on:click={() => selectTag('')} class="hover:text-primary-content/80">x</button>
 				</span>
 			{/if}
+			{#if rightsFilterActive(rights)}
+				<span class="badge badge-sm badge-primary gap-1" data-testid="rights-badge">
+					{$_(rights.commercial || rights.modify ? 'search.rights.badgeConditions' : 'search.rights.badgeOpen', {
+						values: {
+							conditions: [
+								rights.commercial ? $_('search.rights.commercialShort') : '',
+								rights.modify ? $_('search.rights.modifyShort') : ''
+							]
+								.filter(Boolean)
+								.join(', ')
+						}
+					})}
+					<button on:click={() => setRights('open', false)} class="hover:text-primary-content/80" aria-label={$_('search.rights.clear')}>x</button>
+				</span>
+			{/if}
 			{#if hasActiveFilters}
 				<button on:click={clearFilters} class="text-xs text-base-content/50 hover:text-base-content/80">
 					{$_('search.clearAll')}
@@ -563,6 +601,41 @@
 							<span class="text-sm">{$_('search.sortNewest')}</span>
 						</label>
 					</div>
+				</div>
+
+				<!-- Reuse: what the declared licence allows -->
+				<div data-testid="rights-filter">
+					<h4 class="text-xs font-semibold text-base-content/50 uppercase mb-2">{$_('search.rights.header')}</h4>
+					<div class="flex flex-col gap-2">
+						<label class="flex items-center gap-2 cursor-pointer">
+							<input
+								type="checkbox"
+								checked={!!rights.open}
+								on:change={(e) => setRights('open', e.currentTarget.checked)}
+								class="checkbox checkbox-sm checkbox-primary"
+							/>
+							<span class="text-sm">{$_('search.rights.open')}</span>
+						</label>
+						<label class="flex items-center gap-2 cursor-pointer">
+							<input
+								type="checkbox"
+								checked={!!rights.commercial}
+								on:change={(e) => setRights('commercial', e.currentTarget.checked)}
+								class="checkbox checkbox-sm checkbox-primary"
+							/>
+							<span class="text-sm">{$_('search.rights.commercial')}</span>
+						</label>
+						<label class="flex items-center gap-2 cursor-pointer">
+							<input
+								type="checkbox"
+								checked={!!rights.modify}
+								on:change={(e) => setRights('modify', e.currentTarget.checked)}
+								class="checkbox checkbox-sm checkbox-primary"
+							/>
+							<span class="text-sm">{$_('search.rights.modify')}</span>
+						</label>
+					</div>
+					<p class="text-xs text-base-content/50 mt-2 max-w-xs">{$_('search.rights.hint')}</p>
 				</div>
 			</div>
 		</div>

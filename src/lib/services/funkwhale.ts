@@ -168,6 +168,9 @@ interface FWTrack {
 	listen_url?: string;
 	duration?: number;
 	tags?: string[];
+	/** Licence code, e.g. "cc-by-sa-4.0"; null when the uploader set none. */
+	license?: string | null;
+	copyright?: string | null;
 }
 
 interface FWPaginatedResponse<T> {
@@ -310,7 +313,9 @@ function toTrack(fwTrack: FWTrack, instanceUrl: string): Track {
 			funkwhaleInstance: baseUrl,
 			funkwhaleTrackId: typeof trackId === 'number' ? trackId : 0,
 			funkwhaleArtistId: typeof artistId === 'number' ? artistId : 0,
-			funkwhaleAlbumId: typeof albumId === 'number' ? albumId : 0
+			funkwhaleAlbumId: typeof albumId === 'number' ? albumId : 0,
+			funkwhaleLicense: fwTrack.license || undefined,
+			funkwhaleCopyright: fwTrack.copyright || undefined
 		}
 	};
 }

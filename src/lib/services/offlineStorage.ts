@@ -108,7 +108,7 @@ async function readWithProgress(response: Response, onProgress?: (pct: number) =
  * especially) sometimes answer without CORS headers; in that case retry
  * through the same-origin proxy rather than failing the download.
  */
-async function fetchAudio(url: string, signal?: AbortSignal): Promise<Response> {
+export async function fetchAudio(url: string, signal?: AbortSignal): Promise<Response> {
 	const isCrossOrigin = /^https?:\/\//i.test(url) && new URL(url).origin !== location.origin;
 	try {
 		const response = await fetch(url, { signal });

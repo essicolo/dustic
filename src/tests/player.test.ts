@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { player } from '$lib/stores/player';
+import { queue } from '$lib/stores/queue';
+import { offlineStorage } from '$lib/services/offlineStorage';
 import type { Track } from '$lib/types';
 
 describe('Player Store', () => {
@@ -165,6 +167,133 @@ describe('Player Store', () => {
 
 			// Should not crash
 			expect(() => get(player)).not.toThrow();
+		});
+	});
+
+	describe('Background playback (Android screen-off)', () => {
+		beforeEach(() => {
+			queue.clear();
+			navigator.mediaSession.playbackState = 'none';
+		});
+
+		it('sets mediaSession.playbackState on play and pause events', () => {
+			mockAudioElement.dispatchEvent(new Event('play'));
+			expect(navigator.mediaSession.playbackState).toBe('playing');
+
+			mockAudioElement.dispatchEvent(new Event('pause'));
+			expect(navigator.mediaSession.playbackState).toBe('paused');
+		});
+
+		it('stops the current track immediately on a default (user-initiated) play', async () => {
+			const getOffline = vi.spyOn(offlineStorage, 'getOfflineTrack').mockResolvedValue(null);
+			await player.play(mockTrack);
+			expect(mockAudioElement.src).toBe(mockTrack.streamUrl);
+
+			// Hang the offline lookup so the resolution stays in flight.
+			let release!: (value: null) => void;
+			getOffline.mockImplementation(() => new Promise<null>((r) => { release = r; }));
+
+			const pauseSpy = vi.mocked(mockAudioElement.pause);
+			pauseSpy.mockClear();
+			const nextTrack: Track = {
+				...mockTrack,
+				identifier: 'test-item#next-track.mp3',
+				title: 'Next Track',
+				streamUrl: 'https://example.com/next.mp3'
+			};
+			void player.play(nextTrack);
+
+			// Default behavior, like any mainstream player: the current track
+			// stops immediately, without waiting for the new one to resolve.
+			expect(pauseSpy).toHaveBeenCalled();
+
+			release(null);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(mockAudioElement.src).toBe(nextTrack.streamUrl);
+			getOffline.mockRestore();
+		});
+
+		it('keeps the previous track playing while the next one resolves when keepCurrentPlaying is set', async () => {
+			const getOffline = vi.spyOn(offlineStorage, 'getOfflineTrack').mockResolvedValue(null);
+			await player.play(mockTrack);
+			expect(mockAudioElement.src).toBe(mockTrack.streamUrl);
+
+			// Hang the offline lookup so the resolution stays in flight.
+			let release!: (value: null) => void;
+			getOffline.mockImplementation(() => new Promise<null>((r) => { release = r; }));
+
+			const pauseSpy = vi.mocked(mockAudioElement.pause);
+			pauseSpy.mockClear();
+			const nextTrack: Track = {
+				...mockTrack,
+				identifier: 'test-item#next-track.mp3',
+				title: 'Next Track',
+				streamUrl: 'https://example.com/next.mp3'
+			};
+			void player.play(nextTrack, { keepCurrentPlaying: true });
+
+			// Lock-screen transition: while resolution is in flight the previous
+			// track must keep playing — a silent gap with the screen off is what
+			// makes Android Chrome drop background playback.
+			expect(pauseSpy).not.toHaveBeenCalled();
+			expect(mockAudioElement.src).toBe(mockTrack.streamUrl);
+
+			release(null);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(mockAudioElement.src).toBe(nextTrack.streamUrl);
+			getOffline.mockRestore();
+		});
+
+		it('applies a pre-resolved next track synchronously at ended (gapless transition)', async () => {
+			const getOffline = vi.spyOn(offlineStorage, 'getOfflineTrack').mockResolvedValue(null);
+			const trackB: Track = {
+				...mockTrack,
+				identifier: 'test-item#track-b.mp3',
+				title: 'Track B',
+				streamUrl: 'https://example.com/b.mp3'
+			};
+			queue.setQueue([mockTrack, trackB], 0);
+			await player.play(mockTrack);
+			mockAudioElement.dispatchEvent(new Event('play')); // isPlaying = true
+
+			// Near the end of track A, the next track gets pre-resolved.
+			Object.defineProperty(mockAudioElement, 'duration', { value: 180, configurable: true });
+			Object.defineProperty(mockAudioElement, 'currentTime', { value: 175, configurable: true, writable: true });
+			mockAudioElement.dispatchEvent(new Event('timeupdate'));
+			await new Promise((r) => setTimeout(r, 10)); // let the preparation finish
+
+			// The 'ended' transition must be fully synchronous: src switched
+			// and play() called within the event dispatch, no silent gap.
+			mockAudioElement.dispatchEvent(new Event('ended'));
+			expect(mockAudioElement.src).toBe(trackB.streamUrl);
+			expect(get(player).currentTrack?.identifier).toBe(trackB.identifier);
+			expect(get(queue).currentIndex).toBe(1);
+			getOffline.mockRestore();
+		});
+	});
+
+	describe('Volume on resume (issue #149)', () => {
+		it('re-applies the store volume to the element when playback starts', () => {
+			player.setVolume(0.3);
+			// Simulate Chrome losing the element's volume setting when it
+			// recreates the audio output stream after a long idle pause.
+			mockAudioElement.volume = 1;
+			mockAudioElement.dispatchEvent(new Event('play'));
+			expect(mockAudioElement.volume).toBe(0.3);
+
+			mockAudioElement.volume = 1;
+			mockAudioElement.dispatchEvent(new Event('playing'));
+			expect(mockAudioElement.volume).toBe(0.3);
+		});
+
+		it('applies the current store volume, not the startup snapshot, when the audio element is set', () => {
+			player.setVolume(0.25);
+			const fresh = document.createElement('audio');
+			vi.spyOn(fresh, 'play').mockResolvedValue(undefined);
+			vi.spyOn(fresh, 'pause').mockImplementation(() => {});
+			vi.spyOn(fresh, 'load').mockImplementation(() => {});
+			player.setAudioElement(fresh);
+			expect(fresh.volume).toBe(0.25);
 		});
 	});
 });

@@ -26,12 +26,23 @@ export interface PlayerState {
 	isLoading: boolean;
 }
 
+export interface PlayOptions {
+	/**
+	 * Keep the current track audible until the new one is ready instead of
+	 * stopping it immediately. Used by the lock-screen media session
+	 * handlers: with the screen off, a silent gap during resolution makes
+	 * Chrome drop the media foreground service and kill the incoming track.
+	 * Default (false): stop the current track immediately.
+	 */
+	keepCurrentPlaying?: boolean;
+}
+
 // Load last played track from storage
 const storedProfile = loadFromStorageSync();
 const initialState: PlayerState = {
 	currentTrack: storedProfile?.lastPlayedTrack || null,
 	isPlaying: false,
-	volume: storedProfile?.settings?.volume || 0.7,
+	volume: storedProfile?.settings?.volume ?? 0.7,
 	currentTime: storedProfile?.lastPlayedPosition || 0,
 	duration: 0,
 	repeat: storedProfile?.settings?.repeat || 'off',
@@ -62,6 +73,25 @@ function createPlayerStore() {
 	offlineStorage.setUrlInUseCheck((url) => audioElement?.src === url);
 	// Detached element used to warm the HTTP cache for the upcoming track.
 	let preloadElement: HTMLAudioElement | null = null;
+	// Pre-resolved next track, so the 'ended' transition can switch src and
+	// call play() synchronously. On Android with the screen off, Chrome
+	// drops the media foreground service during any silent gap between
+	// tracks and freezes the page — which killed background playback at
+	// track boundaries (the next track played only its buffered beginning).
+	// Resolving the next track's playable URL ahead of time (near the end
+	// of the current one) lets the transition happen in a single task.
+	const PREPARE_AHEAD_SECONDS = 10;
+	let preparedNext: {
+		track: Track;
+		playUrl: string;
+		blobUrl: string | null;
+		viaAutoplay: boolean;
+	} | null = null;
+	let preparedForCurrent: string | null = null;
+	let prepareAttemptedFor: string | null = null;
+	let preparingToken = 0;
+	let prepareInFlight = false;
+	let preparePromise: Promise<void> | null = null;
 
 	/**
 	 * Warm the browser cache for the next track in the queue. Uses a hidden
@@ -83,6 +113,335 @@ function createPlayerStore() {
 		} catch {
 			// preloading is an optimisation, never a reason to fail playback
 		}
+	}
+
+	/** Signal the actual playback state to the OS media session (lock screen). */
+	function setPlaybackState(playbackState: MediaSessionPlaybackState): void {
+		if ('mediaSession' in navigator) {
+			navigator.mediaSession.playbackState = playbackState;
+		}
+	}
+
+	/**
+	 * What would play when the current track ends, mirroring the decision
+	 * made by the 'ended' handler and next(): the next queue track, the
+	 * repeat-'all' wrap to the top, or autoplay when the queue is done.
+	 */
+	function peekUpcoming(): { track: Track | null; kind: 'queue' | 'wrap' | 'autoplay' } {
+		const state = get({ subscribe });
+		const nextInQueue = queue.getNextTrack();
+		if (nextInQueue) return { track: nextInQueue, kind: 'queue' };
+		if (state.repeat === 'all') {
+			const first = get(queue).tracks[0] ?? null;
+			if (first) return { track: first, kind: 'wrap' };
+		}
+		return { track: null, kind: 'autoplay' };
+	}
+
+	function clearPreparedNext(): void {
+		if (preparedNext?.blobUrl) URL.revokeObjectURL(preparedNext.blobUrl);
+		preparedNext = null;
+		preparedForCurrent = null;
+	}
+
+	interface ResolvedPlay {
+		track: Track;
+		playUrl: string;
+		blobUrl: string | null;
+	}
+
+	/**
+	 * Resolve the playable URL for a track without touching the audio
+	 * element or the player state: offline blob first, then the track's
+	 * own streamUrl, then a network resolution, then the WebDAV
+	 * authenticated fetch. Shared by play() and by the next-track
+	 * preparation. Returns null when the track cannot be played or when
+	 * isStale() reports the caller was superseded.
+	 */
+	async function resolvePlayUrl(track: Track, isStale: () => boolean): Promise<ResolvedPlay | null> {
+		// Downloaded tracks play from local storage, and are checked first so
+		// they play without network even when the card carries no URL.
+		// Only the *playback* URL is the session blob: URL: the returned
+		// track keeps its original streamUrl, because it is persisted
+		// (lastPlayedTrack) and reused by the download button, and a blob:
+		// URL is dead after a reload.
+		let offlineUrl: string | null = null;
+		try {
+			const playable = await offlineStorage.getOfflineTrack(track.identifier);
+			if (isStale()) return null;
+			if (playable?.streamUrl.startsWith('blob:')) {
+				devLog('[Player] Using offline version:', track.title);
+				offlineUrl = playable.streamUrl;
+				if (!track.streamUrl || track.streamUrl.startsWith('blob:')) {
+					const record = await offlineStorage.getTrack(track.identifier);
+					if (isStale()) return null;
+					if (record) track = record.track;
+				}
+			}
+		} catch {
+			// Offline storage not available, continue with original URL
+		}
+		// A track restored from an older session may still carry a dead
+		// blob: URL; treat it as having no URL so it gets resolved again.
+		if (!offlineUrl && track.streamUrl?.startsWith('blob:')) {
+			track = { ...track, streamUrl: '' };
+		}
+
+		// Some screens build cards from listing data, which carries display
+		// metadata but no playable URL (a batched advancedsearch response,
+		// for instance, describes the item and not its files). Resolve the
+		// real track before touching the audio element: assigning src=''
+		// fires an immediate media error, which the error handler reads as
+		// "this track is broken" and skips past.
+		if (!track.streamUrl && !offlineUrl) {
+			// One retry on failure: transient network errors (timeout, 503)
+			// are common enough that a single retry fixes most "sometimes
+			// doesn't play" cases that aren't actually dead items. The
+			// unplayable-item errors rethrown by getTrack are not retried —
+			// retrying a dark item can never help.
+			let resolved = null;
+			try {
+				resolved = await getTrack(track.identifier);
+			} catch (firstErr) {
+				console.warn('[Player] Track resolution failed, retrying once:', firstErr);
+				if (isStale()) return null;
+				await new Promise((r) => setTimeout(r, 800));
+				if (isStale()) return null;
+				try {
+					resolved = await getTrack(track.identifier);
+				} catch (retryErr) {
+					// Don't throw out of play(): most callers fire-and-forget,
+					// and an unhandled rejection would be worse than the toast
+					// the fall-through path produces.
+					console.warn('[Player] Retry also failed:', retryErr);
+				}
+			}
+			if (isStale()) return null;
+			if (!resolved?.streamUrl) {
+				console.warn('[Player] No playable URL for', track.identifier);
+				return null;
+			}
+			track = resolved;
+		}
+
+		// WebDAV tracks must be fetched through the auth proxy (POST with
+		// credentials in body) and converted to a blob URL before the audio
+		// element can play them.
+		let playUrl = offlineUrl || track.streamUrl;
+		let blobUrl: string | null = null;
+		if (track.source === 'webdav' && !playUrl.startsWith('blob:')) {
+			const decoded = decodeIdentifier(track.identifier);
+			const library = decoded
+				? findLibrary(settings.getWebDAVLibraries(), decoded.libraryId)
+				: undefined;
+			if (decoded && library) {
+				try {
+					const blob = await fetchTrackBlob(library, decoded.path);
+					if (isStale()) return null;
+					blobUrl = URL.createObjectURL(blob);
+					playUrl = blobUrl;
+				} catch (err) {
+					console.error('[Player] WebDAV fetch failed:', err);
+					return null;
+				}
+			} else {
+				console.error('[Player] No WebDAV library for', track.identifier);
+				return null;
+			}
+		}
+		return { track, playUrl, blobUrl };
+	}
+
+	/** Set the lock-screen metadata for the track that is starting. */
+	function updateMediaSessionMetadata(track: Track): void {
+		if (!('mediaSession' in navigator)) return;
+		navigator.mediaSession.metadata = new MediaMetadata({
+			title: track.title,
+			artist: track.artist,
+			album: track.date || 'Internet Archive',
+			artwork: track.thumbnailUrl
+				? [
+						{
+							src: track.thumbnailUrl,
+							sizes: '512x512',
+							type: 'image/jpeg'
+						}
+					]
+				: []
+		});
+	}
+
+	/**
+	 * Commit a resolved track to the player state and start playing it.
+	 * The src switch and the play() call happen in the same task, so no
+	 * silent gap opens between the previous track and this one — critical
+	 * for background playback on Android (see preparedNext).
+	 */
+	function commitAndPlay(track: Track, playUrl: string, blobUrl: string | null): void {
+		const el = audioElement;
+		if (!el) return;
+		allowPositionRestore = false;
+		// Any preparation started for the previous track is now stale.
+		preparingToken++;
+		prepareAttemptedFor = null;
+
+		// Revoke previous blob URL to prevent memory leaks; adopt the new one.
+		if (currentBlobUrl) {
+			URL.revokeObjectURL(currentBlobUrl);
+			currentBlobUrl = null;
+		}
+		if (blobUrl) currentBlobUrl = blobUrl;
+
+		devLog('[Player] Playing:', track.title, track.source || 'ia');
+
+		update((state) => {
+			const newState = {
+				...state,
+				currentTrack: track,
+				currentTime: 0, // Reset position when switching tracks
+				isLoading: true
+			};
+			// Save the new track to profile
+			savePlayerState(newState);
+			return newState;
+		});
+
+		// Add to history when starting to play
+		history.addTrack(track.identifier, 0);
+		void remember([track]); // so the history can be searched by name
+
+		updateMediaSessionMetadata(track);
+
+		el.src = playUrl;
+		el.currentTime = 0; // Ensure playback starts from beginning
+		el.load();
+		const playPromise = el.play();
+		if (playPromise !== undefined) {
+			playPromise.catch((error) => {
+				console.error('[Player] Play error:', error.message, error.name);
+				// Browsers block play() outside a user gesture (NotAllowedError)
+				// or when the element has no user-activation yet. The 'play'
+				// event never fires, so isPlaying would stay true-less while
+				// the spinner keeps spinning. Surface a clear message instead.
+				if (error.name === 'NotAllowedError') {
+					notifications.error('errors.playBlocked');
+				}
+				update((state) => ({ ...state, isLoading: false, isPlaying: false }));
+			});
+		}
+
+		// Preload the next queue track in a detached element so the bytes
+		// are already in flight when this track ends — the gap between
+		// tracks drops from a network round trip to near zero.
+		preloadNextTrack();
+	}
+
+	/**
+	 * Resolve the playable URL of the track that would play next, ahead of
+	 * the current track's end, so the 'ended' transition can apply it
+	 * synchronously (gapless). Best-effort: any failure just leaves the
+	 * async fallback path in charge.
+	 */
+	async function prepareNextTrack(token: number): Promise<void> {
+		const state = get({ subscribe });
+		const current = state.currentTrack;
+		if (!current) return;
+		const isStale = () => token !== preparingToken;
+
+		const upcoming = peekUpcoming();
+		let candidate: Track | null = upcoming.track;
+		const viaAutoplay = upcoming.kind === 'autoplay';
+		if (viaAutoplay) {
+			// Queue is done: autoplay will pick the next track at 'ended'.
+			// Pre-run the same lookup so the transition can stay gapless.
+			const basis = lastSuccessfulTrack || current;
+			try {
+				const meta = await getAutoplayTrack(basis);
+				if (isStale()) return;
+				if (meta) {
+					const t = await getTrack(meta.identifier);
+					if (isStale()) return;
+					if (t?.streamUrl) candidate = t;
+				}
+			} catch {
+				// Autoplay unavailable; the 'ended' fallback will retry.
+			}
+			if (isStale()) return;
+		}
+		if (!candidate) return;
+
+		const resolved = await resolvePlayUrl(candidate, isStale);
+		if (isStale()) {
+			if (resolved?.blobUrl) URL.revokeObjectURL(resolved.blobUrl);
+			return;
+		}
+		if (!resolved) return; // unplayable; the 'ended' fallback will skip it
+
+		clearPreparedNext();
+		preparedNext = {
+			track: resolved.track,
+			playUrl: resolved.playUrl,
+			blobUrl: resolved.blobUrl,
+			viaAutoplay
+		};
+		preparedForCurrent = current.identifier;
+	}
+
+	/**
+	 * Kick off next-track preparation when the current track approaches
+	 * its end. Called from 'timeupdate'; runs at most once per playing
+	 * track (successfully or not).
+	 */
+	function maybePrepareNext(): void {
+		const el = audioElement;
+		if (!el || !isFinite(el.duration) || el.duration <= 0) return;
+		const remaining = el.duration - el.currentTime;
+		if (remaining <= 0 || remaining > PREPARE_AHEAD_SECONDS) return;
+		const state = get({ subscribe });
+		if (!state.isPlaying || state.repeat === 'one' || !state.currentTrack) return;
+		if (prepareInFlight) return;
+		if (prepareAttemptedFor === state.currentTrack.identifier) return;
+		if (preparedNext && preparedForCurrent === state.currentTrack.identifier) return;
+		prepareInFlight = true;
+		prepareAttemptedFor = state.currentTrack.identifier;
+		const token = ++preparingToken;
+		const p = prepareNextTrack(token).finally(() => {
+			prepareInFlight = false;
+			if (preparePromise === p) preparePromise = null;
+		});
+		preparePromise = p;
+	}
+
+	/**
+	 * Apply the pre-resolved next track, if it still matches what would
+	 * play now (the queue may have changed since the preparation).
+	 * Returns true when the transition was applied synchronously.
+	 */
+	function tryApplyPreparedNext(): boolean {
+		const prepared = preparedNext;
+		if (!prepared || !audioElement) return false;
+		const upcoming = peekUpcoming();
+		const matches = prepared.viaAutoplay
+			? upcoming.kind === 'autoplay'
+			: upcoming.track?.identifier === prepared.track.identifier;
+		if (!matches) {
+			clearPreparedNext();
+			return false;
+		}
+		// Consume the preparation; blobUrl ownership moves to currentBlobUrl.
+		preparedNext = null;
+		preparedForCurrent = null;
+		// Advance the queue exactly like next()/autoplayNext() would.
+		if (prepared.viaAutoplay) {
+			queue.addToEnd(prepared.track);
+			queue.next();
+		} else if (upcoming.kind === 'queue') {
+			queue.next();
+		} else {
+			queue.playAt(0);
+		}
+		commitAndPlay(prepared.track, prepared.playUrl, prepared.blobUrl);
+		return true;
 	}
 
 	/**
@@ -163,10 +522,25 @@ function createPlayerStore() {
 			});
 
 			element.addEventListener('play', () => {
+				setPlaybackState('playing');
+				// Re-assert the volume from the store: Chrome on Windows can
+				// lose the element's volume setting when it recreates the audio
+				// output stream after a long idle pause, which makes resume
+				// blast at full volume for a split second (issue #149).
+				// Re-applying it here restores the setting as playback restarts.
+				element.volume = get({ subscribe }).volume;
 				update((state) => ({ ...state, isPlaying: true }));
 			});
 
+			element.addEventListener('playing', () => {
+				// Same re-assert as 'play', timed for when audio actually
+				// starts rendering — the output stream is recreated around
+				// this moment after an idle suspend.
+				element.volume = get({ subscribe }).volume;
+			});
+
 			element.addEventListener('pause', () => {
+				setPlaybackState('paused');
 				update((state) => ({ ...state, isPlaying: false }));
 			});
 
@@ -181,14 +555,34 @@ function createPlayerStore() {
 					savePlayerState(newState);
 					return newState;
 				});
+				// Near the end of the track, resolve the next one ahead of
+				// time so the 'ended' transition can be gapless.
+				maybePrepareNext();
 			});
 
 			element.addEventListener('ended', async () => {
-				const state = get({ subscribe });
-				if (state.repeat === 'one') {
+				if (get({ subscribe }).repeat === 'one') {
 					element.currentTime = 0;
 					element.play();
-				} else if (state.repeat === 'all' || queue.getNextTrack()) {
+					return;
+				}
+				// Gapless path: a next track pre-resolved near the end of
+				// this one is applied synchronously — no silent gap for
+				// Android Chrome to drop the media foreground service during.
+				if (tryApplyPreparedNext()) return;
+				// A preparation may still be in flight (e.g. a slow WebDAV
+				// fetch): wait for it rather than resolving the same track
+				// twice. Bail out if a user action superseded us meanwhile.
+				const inFlight = preparePromise;
+				if (inFlight) {
+					const token = preparingToken;
+					const playToken = latestPlayToken;
+					await inFlight;
+					if (token !== preparingToken || playToken !== latestPlayToken) return;
+					if (tryApplyPreparedNext()) return;
+				}
+				const state = get({ subscribe });
+				if (state.repeat === 'all' || queue.getNextTrack()) {
 					// Auto-play next track from queue
 					this.next();
 				} else {
@@ -203,8 +597,8 @@ function createPlayerStore() {
 				update((state) => ({ ...state, isLoading: false, isPlaying: false }));
 
 				// Not every media error means the track is broken. MEDIA_ERR_ABORTED
-				// (1) is raised whenever load() is interrupted — which play()
-				// itself does at its start when switching tracks — and must never
+				// (1) is raised whenever load() is interrupted — which
+				// commitAndPlay itself does when switching tracks — and must never
 				// count toward the skip logic, or a fast double-click on two cards
 				// would skip the second track unplayed.
 				if (error?.code === 1) return;
@@ -278,8 +672,36 @@ function createPlayerStore() {
 			element.addEventListener('waiting', () => {});
 			element.addEventListener('stalled', () => {});
 
-			// Set initial volume
-			element.volume = initialState.volume;
+			// Lock-screen / notification controls. Registered once per element
+			// rather than per track: the handlers read the current state when
+			// invoked. (Metadata is set per track in commitAndPlay.) Skip
+			// requests keep the current track audible until the new one is
+			// ready: with the screen off, a silent gap during resolution would
+			// make Chrome drop the media foreground service (see PlayOptions).
+			if ('mediaSession' in navigator) {
+				navigator.mediaSession.setActionHandler('play', () => this.resume());
+				navigator.mediaSession.setActionHandler('pause', () => this.pause());
+				navigator.mediaSession.setActionHandler('previoustrack', () =>
+					this.previous({ keepCurrentPlaying: true })
+				);
+				navigator.mediaSession.setActionHandler('nexttrack', () =>
+					this.next({ keepCurrentPlaying: true })
+				);
+				navigator.mediaSession.setActionHandler('seekbackward', () => {
+					const state = get({ subscribe });
+					this.seek(Math.max(0, state.currentTime - 10));
+				});
+				navigator.mediaSession.setActionHandler('seekforward', () => {
+					const state = get({ subscribe });
+					this.seek(Math.min(state.duration, state.currentTime + 10));
+				});
+			}
+
+			// Apply the current store volume, not the startup snapshot: the
+			// store may have changed since module load (slider, profile
+			// switch), and a remount must not reset the element to a stale
+			// volume.
+			element.volume = get({ subscribe }).volume;
 
 			// If there's a current track from restored state, load it into audio element.
 			const currentState = get({ subscribe });
@@ -289,7 +711,7 @@ function createPlayerStore() {
 		},
 
 		// Play a track
-		async play(track: Track) {
+		async play(track: Track, options?: PlayOptions) {
 			if (!audioElement) {
 				console.error('[Player] Audio element not set');
 				return;
@@ -304,202 +726,50 @@ function createPlayerStore() {
 			// newer track — the click "does not play" because its src was
 			// replaced a moment later.
 			const playToken = ++latestPlayToken;
+			// ...and any pre-resolved or in-flight next-track preparation.
+			preparingToken++;
+			clearPreparedNext();
+			prepareAttemptedFor = null;
 
-			// Stop the previous track *before* any await. If we don't pause
-			// here, the timeupdate listener keeps firing on the old audio
-			// during the WebDAV blob fetch (which can take a second or two)
-			// and overwrites state.currentTime back to the old track's
-			// position. Then when loadedmetadata fires on the new src, the
-			// restore-position logic seeks the new track to that old offset.
-			try {
-				audioElement.pause();
-				audioElement.removeAttribute('src');
-				audioElement.load();
-			} catch {
-				// element might not have a src yet — that's fine.
-			}
-
-			// Downloaded tracks play from local storage, and are checked first so
-			// they play without network even when the card carries no URL.
-			// Only the *playback* URL is the session blob: URL: currentTrack
-			// keeps its original streamUrl, because it is persisted
-			// (lastPlayedTrack) and reused by the download button, and a blob:
-			// URL is dead after a reload.
-			let offlineUrl: string | null = null;
-			try {
-				const playable = await offlineStorage.getOfflineTrack(track.identifier);
-				if (playToken !== latestPlayToken) return;
-				if (playable?.streamUrl.startsWith('blob:')) {
-					devLog('[Player] Using offline version:', track.title);
-					offlineUrl = playable.streamUrl;
-					if (!track.streamUrl || track.streamUrl.startsWith('blob:')) {
-						const record = await offlineStorage.getTrack(track.identifier);
-						if (playToken !== latestPlayToken) return;
-						if (record) track = record.track;
-					}
-				}
-			} catch {
-				// Offline storage not available, continue with original URL
-			}
-			// A track restored from an older session may still carry a dead
-			// blob: URL; treat it as having no URL so it gets resolved again.
-			if (!offlineUrl && track.streamUrl?.startsWith('blob:')) {
-				track = { ...track, streamUrl: '' };
-			}
-
-			// Some screens build cards from listing data, which carries display
-			// metadata but no playable URL (a batched advancedsearch response,
-			// for instance, describes the item and not its files). Resolve the
-			// real track before touching the audio element: assigning src=''
-			// fires an immediate media error, which the error handler reads as
-			// "this track is broken" and skips past.
-			if (!track.streamUrl && !offlineUrl) {
-				// One retry on failure: transient network errors (timeout, 503)
-				// are common enough that a single retry fixes most "sometimes
-				// doesn't play" cases that aren't actually dead items. The
-				// unplayable-item errors rethrown by getTrack are not retried —
-				// retrying a dark item can never help.
-				let resolved = null;
+			// Stop the previous track immediately: picking a track means
+			// hearing that track now, like any mainstream player. The one
+			// exception is keepCurrentPlaying, used by the lock-screen media
+			// session handlers — with the screen off, a silent gap while the
+			// new track resolves would make Chrome drop the media foreground
+			// service and kill the incoming track (the background-playback
+			// bug). Automatic track-end transitions don't need it: they go
+			// through the pre-resolved synchronous path (tryApplyPreparedNext).
+			//
+			// Pausing first also keeps the timeupdate listener from firing on
+			// the old audio during a long resolution (WebDAV blob fetch) and
+			// overwriting state.currentTime with the old track's position.
+			if (!options?.keepCurrentPlaying) {
 				try {
-					resolved = await getTrack(track.identifier);
-				} catch (firstErr) {
-					console.warn('[Player] Track resolution failed, retrying once:', firstErr);
-					if (playToken !== latestPlayToken) return;
-					await new Promise((r) => setTimeout(r, 800));
-					if (playToken !== latestPlayToken) return;
-					try {
-						resolved = await getTrack(track.identifier);
-					} catch (retryErr) {
-						// Don't throw out of play(): most callers fire-and-forget,
-						// and an unhandled rejection would be worse than the toast
-						// the fall-through path produces.
-						console.warn('[Player] Retry also failed:', retryErr);
-					}
-				}
-				if (playToken !== latestPlayToken) return; // superseded by a newer click
-				if (!resolved?.streamUrl) {
-					console.warn('[Player] No playable URL for', track.identifier);
-					update((state) => ({ ...state, isLoading: false, isPlaying: false }));
-					return;
-				}
-				track = resolved;
-			}
-
-			devLog('[Player] Playing:', track.title, track.source || 'ia');
-
-			// Revoke previous blob URL to prevent memory leaks
-			if (currentBlobUrl) {
-				URL.revokeObjectURL(currentBlobUrl);
-				currentBlobUrl = null;
-			}
-
-			// WebDAV tracks must be fetched through the auth proxy (POST with
-			// credentials in body) and converted to a blob URL before the audio
-			// element can play them. Resolve the playable URL BEFORE updating
-			// currentTrack, so a failed fetch (e.g. 401) doesn't leave the
-			// player pinned to a phantom track that subsequent actions
-			// (download, share, favorite) act on.
-			let playUrl = offlineUrl || track.streamUrl;
-			if (track.source === 'webdav' && !playUrl.startsWith('blob:')) {
-				const decoded = decodeIdentifier(track.identifier);
-				const library = decoded
-					? findLibrary(settings.getWebDAVLibraries(), decoded.libraryId)
-					: undefined;
-				if (decoded && library) {
-					try {
-						const blob = await fetchTrackBlob(library, decoded.path);
-						if (playToken !== latestPlayToken) {
-							// A newer click won while we fetched; don't leak its blob.
-							URL.revokeObjectURL(URL.createObjectURL(blob));
-							return;
-						}
-						currentBlobUrl = URL.createObjectURL(blob);
-						playUrl = currentBlobUrl;
-					} catch (err) {
-						console.error('[Player] WebDAV fetch failed:', err);
-						update((state) => ({ ...state, isLoading: false, isPlaying: false }));
-						return;
-					}
-				} else {
-					console.error('[Player] No WebDAV library for', track.identifier);
-					update((state) => ({ ...state, isLoading: false, isPlaying: false }));
-					return;
+					audioElement.pause();
+					audioElement.removeAttribute('src');
+					audioElement.load();
+				} catch {
+					// element might not have a src yet — that's fine.
 				}
 			}
 
-			update((state) => {
-				const newState = {
-					...state,
-					currentTrack: track,
-					currentTime: 0, // Reset position when switching tracks
-					isLoading: true
-				};
-				// Save the new track to profile
-				savePlayerState(newState);
-				return newState;
-			});
-
-			// Add to history when starting to play
-			history.addTrack(track.identifier, 0);
-			void remember([track]); // so the history can be searched by name
-
-			// Update Media Session API for lock screen/notification controls
-			if ('mediaSession' in navigator) {
-				navigator.mediaSession.metadata = new MediaMetadata({
-					title: track.title,
-					artist: track.artist,
-					album: track.date || 'Internet Archive',
-					artwork: track.thumbnailUrl
-						? [
-								{
-									src: track.thumbnailUrl,
-									sizes: '512x512',
-									type: 'image/jpeg'
-								}
-							]
-						: []
-				});
-
-				// Set up action handlers for media controls
-				navigator.mediaSession.setActionHandler('play', () => this.resume());
-				navigator.mediaSession.setActionHandler('pause', () => this.pause());
-				navigator.mediaSession.setActionHandler('previoustrack', () => this.previous());
-				navigator.mediaSession.setActionHandler('nexttrack', () => this.next());
-				navigator.mediaSession.setActionHandler('seekbackward', () => {
-					const state = get({ subscribe });
-					this.seek(Math.max(0, state.currentTime - 10));
-				});
-				navigator.mediaSession.setActionHandler('seekforward', () => {
-					const state = get({ subscribe });
-					this.seek(Math.min(state.duration, state.currentTime + 10));
-				});
+			const isStale = () => playToken !== latestPlayToken;
+			const resolved = await resolvePlayUrl(track, isStale);
+			if (isStale()) {
+				// A newer click won while we resolved; don't leak its blob.
+				if (resolved?.blobUrl) URL.revokeObjectURL(resolved.blobUrl);
+				return;
 			}
-
-			// All FW tracks now use /api/fw-listen proxy (local URL, no CORS).
-			// IA tracks, blob: URLs, and proxy URLs all just set src directly.
-			audioElement.src = playUrl;
-			audioElement.currentTime = 0; // Ensure playback starts from beginning
-
-			audioElement.load();
-			const playPromise = audioElement.play();
-			if (playPromise !== undefined) {
-				playPromise.catch((error) => {
-					console.error('[Player] Play error:', error.message, error.name);
-					// Browsers block play() outside a user gesture (NotAllowedError)
-					// or when the element has no user-activation yet. The 'play'
-					// event never fires, so isPlaying would stay true-less while
-					// the spinner keeps spinning. Surface a clear message instead.
-					if (error.name === 'NotAllowedError') {
-						notifications.error('errors.playBlocked');
-					}
-					update((state) => ({ ...state, isLoading: false, isPlaying: false }));
-				});
+			if (!resolved) {
+				// Unplayable track: leave the previous one playing if any.
+				// The playable URL is resolved BEFORE updating currentTrack, so
+				// a failed fetch (e.g. 401) doesn't leave the player pinned to a
+				// phantom track that subsequent actions (download, share,
+				// favorite) act on.
+				update((state) => ({ ...state, isLoading: false }));
+				return;
 			}
-
-			// Preload the next queue track in a detached element so the bytes
-			// are already in flight when this track ends — the gap between
-			// tracks drops from a network round trip to near zero.
-			preloadNextTrack();
+			commitAndPlay(resolved.track, resolved.playUrl, resolved.blobUrl);
 		},
 
 		// Resume playback
@@ -568,10 +838,10 @@ function createPlayerStore() {
 		},
 
 		// Skip to next track
-		async next() {
+		async next(options?: PlayOptions) {
 			const nextTrack = queue.next();
 			if (nextTrack) {
-				this.play(nextTrack);
+				this.play(nextTrack, options);
 				return;
 			}
 
@@ -583,17 +853,17 @@ function createPlayerStore() {
 			if (state.repeat === 'all') {
 				const first = queue.playAt(0);
 				if (first) {
-					this.play(first);
+					this.play(first, options);
 					return;
 				}
 			}
 
 			// Queue empty, try autoplay
-			await this.autoplayNext();
+			await this.autoplayNext(options);
 		},
 
 		// Get next track via autoplay
-		async autoplayNext() {
+		async autoplayNext(options?: PlayOptions) {
 			const state = get({ subscribe });
 			// Use the last successfully played track as basis for autoplay,
 			// NOT the current (possibly failed) track. This prevents autoplay
@@ -610,7 +880,7 @@ function createPlayerStore() {
 						queue.addToEnd(track);
 						const addedTrack = queue.next();
 						if (addedTrack) {
-							this.play(addedTrack);
+							this.play(addedTrack, options);
 							return;
 						}
 					}
@@ -620,10 +890,11 @@ function createPlayerStore() {
 			}
 
 			update((s) => ({ ...s, isLoading: false, isPlaying: false }));
+			setPlaybackState('paused');
 		},
 
 		// Skip to previous track
-		previous() {
+		previous(options?: PlayOptions) {
 			const state = get({ subscribe });
 
 			// If we're more than 3 seconds in, restart current track
@@ -635,7 +906,7 @@ function createPlayerStore() {
 			// Otherwise go to previous track
 			const prevTrack = queue.previous();
 			if (prevTrack) {
-				this.play(prevTrack);
+				this.play(prevTrack, options);
 			}
 		},
 

@@ -270,6 +270,27 @@ describe('Player Store', () => {
 			expect(get(queue).currentIndex).toBe(1);
 			getOffline.mockRestore();
 		});
+
+		it('prepares the next track at track start, without waiting for timeupdate', async () => {
+			const getOffline = vi.spyOn(offlineStorage, 'getOfflineTrack').mockResolvedValue(null);
+			const trackB: Track = {
+				...mockTrack,
+				identifier: 'test-item#track-b.mp3',
+				title: 'Track B',
+				streamUrl: 'https://example.com/b.mp3'
+			};
+			queue.setQueue([mockTrack, trackB], 0);
+			await player.play(mockTrack);
+			await new Promise((r) => setTimeout(r, 10)); // let the early preparation finish
+
+			// No timeupdate was ever dispatched: the preparation must have
+			// been kicked off at track start (critical for WebDAV, whose
+			// whole-file blob fetch takes seconds).
+			mockAudioElement.dispatchEvent(new Event('ended'));
+			expect(mockAudioElement.src).toBe(trackB.streamUrl);
+			expect(get(queue).currentIndex).toBe(1);
+			getOffline.mockRestore();
+		});
 	});
 
 	describe('Volume on resume (issue #149)', () => {

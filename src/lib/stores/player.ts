@@ -92,6 +92,32 @@ function createPlayerStore() {
 	let preparingToken = 0;
 	let prepareInFlight = false;
 	let preparePromise: Promise<void> | null = null;
+	// Retry a failed preparation at most this often: a transient network
+	// failure (common with the screen off) must not disable preparation
+	// for the whole track, but retrying on every timeupdate would hammer
+	// a dead network.
+	const PREPARE_RETRY_MS = 5000;
+	let lastPrepareAttempt = 0;
+	let prepareAbort: AbortController | null = null;
+
+	// TEMP-DIAG: always-on diagnostics for on-device debugging of the
+	// Android background-playback stop at track boundaries. Visible in the
+	// eruda console (?debug=1) and chrome://inspect. Remove before merging
+	// the real fix.
+	const diag = (...args: unknown[]) =>
+		console.warn('[DIAG]', new Date().toISOString().slice(11, 23), ...args);
+	const diagSrc = (u: string | null | undefined) => (u ? u.slice(-50) : u);
+	let appPauseRequested = false;
+	let diagLifecycleHooked = false;
+	const hookLifecycleDiag = () => {
+		if (diagLifecycleHooked || typeof document === 'undefined') return;
+		diagLifecycleHooked = true;
+		document.addEventListener('visibilitychange', () =>
+			diag('visibilitychange', document.visibilityState)
+		);
+		document.addEventListener('freeze', () => diag('PAGE FREEZE'));
+		document.addEventListener('resume', () => diag('page resume'));
+	};
 
 	/**
 	 * Warm the browser cache for the next track in the queue. Uses a hidden
@@ -158,7 +184,11 @@ function createPlayerStore() {
 	 * preparation. Returns null when the track cannot be played or when
 	 * isStale() reports the caller was superseded.
 	 */
-	async function resolvePlayUrl(track: Track, isStale: () => boolean): Promise<ResolvedPlay | null> {
+	async function resolvePlayUrl(
+		track: Track,
+		isStale: () => boolean,
+		signal?: AbortSignal
+	): Promise<ResolvedPlay | null> {
 		// Downloaded tracks play from local storage, and are checked first so
 		// they play without network even when the card carries no URL.
 		// Only the *playback* URL is the session blob: URL: the returned
@@ -236,11 +266,13 @@ function createPlayerStore() {
 				: undefined;
 			if (decoded && library) {
 				try {
-					const blob = await fetchTrackBlob(library, decoded.path);
+					const blob = await fetchTrackBlob(library, decoded.path, undefined, signal);
 					if (isStale()) return null;
 					blobUrl = URL.createObjectURL(blob);
 					playUrl = blobUrl;
 				} catch (err) {
+					// Superseded or aborted fetches stay quiet.
+					if (isStale()) return null;
 					console.error('[Player] WebDAV fetch failed:', err);
 					return null;
 				}
@@ -280,9 +312,12 @@ function createPlayerStore() {
 	function commitAndPlay(track: Track, playUrl: string, blobUrl: string | null): void {
 		const el = audioElement;
 		if (!el) return;
+		diag('commitAndPlay', { title: track.title, url: diagSrc(playUrl), hidden: document.hidden });
 		allowPositionRestore = false;
 		// Any preparation started for the previous track is now stale.
 		preparingToken++;
+		prepareAbort?.abort();
+		prepareAbort = null;
 		prepareAttemptedFor = null;
 
 		// Revoke previous blob URL to prevent memory leaks; adopt the new one.
@@ -317,6 +352,10 @@ function createPlayerStore() {
 		el.load();
 		const playPromise = el.play();
 		if (playPromise !== undefined) {
+			playPromise.then(
+				() => diag('play() promise resolved'),
+				(error) => diag('play() promise REJECTED', error?.name, error?.message)
+			);
 			playPromise.catch((error) => {
 				console.error('[Player] Play error:', error.message, error.name);
 				// Browsers block play() outside a user gesture (NotAllowedError)
@@ -334,6 +373,10 @@ function createPlayerStore() {
 		// are already in flight when this track ends — the gap between
 		// tracks drops from a network round trip to near zero.
 		preloadNextTrack();
+		// Start resolving the next track now, not near the end: WebDAV
+		// blob fetches take seconds and the gap must not still be open
+		// when this track ends (see earlyPrepareNext).
+		earlyPrepareNext();
 	}
 
 	/**
@@ -342,10 +385,11 @@ function createPlayerStore() {
 	 * synchronously (gapless). Best-effort: any failure just leaves the
 	 * async fallback path in charge.
 	 */
-	async function prepareNextTrack(token: number): Promise<void> {
+	async function prepareNextTrack(token: number, signal?: AbortSignal): Promise<void> {
 		const state = get({ subscribe });
 		const current = state.currentTrack;
 		if (!current) return;
+		diag('prepare: start', { for: current.title, hidden: document.hidden });
 		const isStale = () => token !== preparingToken;
 
 		const upcoming = peekUpcoming();
@@ -370,7 +414,8 @@ function createPlayerStore() {
 		}
 		if (!candidate) return;
 
-		const resolved = await resolvePlayUrl(candidate, isStale);
+		const resolved = await resolvePlayUrl(candidate, isStale, signal);
+		diag('prepare: resolution done', { ok: !!resolved, stale: isStale() });
 		if (isStale()) {
 			if (resolved?.blobUrl) URL.revokeObjectURL(resolved.blobUrl);
 			return;
@@ -378,6 +423,7 @@ function createPlayerStore() {
 		if (!resolved) return; // unplayable; the 'ended' fallback will skip it
 
 		clearPreparedNext();
+		diag('prepare: OK', { next: resolved.track.title });
 		preparedNext = {
 			track: resolved.track,
 			playUrl: resolved.playUrl,
@@ -392,6 +438,52 @@ function createPlayerStore() {
 	 * its end. Called from 'timeupdate'; runs at most once per playing
 	 * track (successfully or not).
 	 */
+	/**
+	 * Start preparing the next track (see prepareNextTrack). Shared by the
+	 * early kick-off at track start and the timeupdate backstop. Any
+	 * in-flight fetch of a previous preparation is aborted: its result
+	 * would be discarded anyway, and WebDAV blobs are whole files.
+	 */
+	function startPrepare(): void {
+		const state = get({ subscribe });
+		if (!state.currentTrack) return;
+		prepareAbort?.abort();
+		prepareAbort = new AbortController();
+		prepareInFlight = true;
+		prepareAttemptedFor = state.currentTrack.identifier;
+		lastPrepareAttempt = Date.now();
+		const token = ++preparingToken;
+		const signal = prepareAbort.signal;
+		const p = prepareNextTrack(token, signal).finally(() => {
+			prepareInFlight = false;
+			if (preparePromise === p) preparePromise = null;
+		});
+		preparePromise = p;
+	}
+
+	/**
+	 * Kick off next-track preparation as soon as a track starts playing
+	 * (called from commitAndPlay). WebDAV tracks are downloaded as a whole
+	 * blob before they can play — a multi-second fetch. Waiting until the
+	 * end of the current track leaves a silent gap long enough for Chrome
+	 * to drop the media foreground service with the screen off, which is
+	 * what killed background playback. Starting at track start means the
+	 * blob is ready long before 'ended'. Autoplay candidates need a network
+	 * search and are left to the timeupdate backstop.
+	 */
+	function earlyPrepareNext(): void {
+		const state = get({ subscribe });
+		if (state.repeat === 'one' || !state.currentTrack) return;
+		const upcoming = peekUpcoming();
+		if (upcoming.kind === 'autoplay' || !upcoming.track) return;
+		if (prepareInFlight || preparedNext) return;
+		startPrepare();
+	}
+
+	/**
+	 * Backstop: kick off or retry preparation when the current track
+	 * approaches its end. Called from 'timeupdate'.
+	 */
 	function maybePrepareNext(): void {
 		const el = audioElement;
 		if (!el || !isFinite(el.duration) || el.duration <= 0) return;
@@ -400,16 +492,14 @@ function createPlayerStore() {
 		const state = get({ subscribe });
 		if (!state.isPlaying || state.repeat === 'one' || !state.currentTrack) return;
 		if (prepareInFlight) return;
-		if (prepareAttemptedFor === state.currentTrack.identifier) return;
 		if (preparedNext && preparedForCurrent === state.currentTrack.identifier) return;
-		prepareInFlight = true;
-		prepareAttemptedFor = state.currentTrack.identifier;
-		const token = ++preparingToken;
-		const p = prepareNextTrack(token).finally(() => {
-			prepareInFlight = false;
-			if (preparePromise === p) preparePromise = null;
-		});
-		preparePromise = p;
+		if (
+			prepareAttemptedFor === state.currentTrack.identifier &&
+			Date.now() - lastPrepareAttempt < PREPARE_RETRY_MS
+		) {
+			return;
+		}
+		startPrepare();
 	}
 
 	/**
@@ -424,6 +514,12 @@ function createPlayerStore() {
 		const matches = prepared.viaAutoplay
 			? upcoming.kind === 'autoplay'
 			: upcoming.track?.identifier === prepared.track.identifier;
+		diag('tryApplyPreparedNext', {
+			prepared: prepared.track.title,
+			upcomingKind: upcoming.kind,
+			upcoming: upcoming.track?.title ?? null,
+			matches
+		});
 		if (!matches) {
 			clearPreparedNext();
 			return false;
@@ -441,6 +537,7 @@ function createPlayerStore() {
 			queue.playAt(0);
 		}
 		commitAndPlay(prepared.track, prepared.playUrl, prepared.blobUrl);
+		diag('prepared track applied synchronously');
 		return true;
 	}
 
@@ -505,6 +602,7 @@ function createPlayerStore() {
 			// unlocking future play() calls even outside gesture context.
 			// Pause immediately to prevent any audible playback of a restored track.
 			el.play().catch(() => {});
+			appPauseRequested = true;
 			el.pause();
 		},
 
@@ -523,6 +621,8 @@ function createPlayerStore() {
 
 			element.addEventListener('play', () => {
 				setPlaybackState('playing');
+				appPauseRequested = false;
+				diag('event: play', { t: element.currentTime.toFixed(1), src: diagSrc(element.currentSrc) });
 				// Re-assert the volume from the store: Chrome on Windows can
 				// lose the element's volume setting when it recreates the audio
 				// output stream after a long idle pause, which makes resume
@@ -533,6 +633,7 @@ function createPlayerStore() {
 			});
 
 			element.addEventListener('playing', () => {
+				diag('event: playing', { t: element.currentTime.toFixed(1) });
 				// Same re-assert as 'play', timed for when audio actually
 				// starts rendering — the output stream is recreated around
 				// this moment after an idle suspend.
@@ -540,6 +641,13 @@ function createPlayerStore() {
 			});
 
 			element.addEventListener('pause', () => {
+				diag('event: pause', {
+					t: element.currentTime.toFixed(1),
+					appInitiated: appPauseRequested,
+					hidden: document.hidden,
+					mediaSessionState: 'mediaSession' in navigator ? navigator.mediaSession.playbackState : 'n/a',
+					src: diagSrc(element.currentSrc)
+				});
 				setPlaybackState('paused');
 				update((state) => ({ ...state, isPlaying: false }));
 			});
@@ -561,6 +669,12 @@ function createPlayerStore() {
 			});
 
 			element.addEventListener('ended', async () => {
+				diag('event: ended', {
+					prepared: !!preparedNext,
+					prepareInFlight: !!preparePromise,
+					queueNext: !!queue.getNextTrack(),
+					repeat: get({ subscribe }).repeat
+				});
 				if (get({ subscribe }).repeat === 'one') {
 					element.currentTime = 0;
 					element.play();
@@ -669,8 +783,13 @@ function createPlayerStore() {
 				allowPositionRestore = false;
 			});
 
-			element.addEventListener('waiting', () => {});
-			element.addEventListener('stalled', () => {});
+			element.addEventListener('waiting', () =>
+				diag('event: waiting (buffer underrun)', { t: element.currentTime.toFixed(1) })
+			);
+			element.addEventListener('stalled', () =>
+				diag('event: stalled', { t: element.currentTime.toFixed(1) })
+			);
+			hookLifecycleDiag();
 
 			// Lock-screen / notification controls. Registered once per element
 			// rather than per track: the handlers read the current state when
@@ -712,6 +831,11 @@ function createPlayerStore() {
 
 		// Play a track
 		async play(track: Track, options?: PlayOptions) {
+			diag('play() called', {
+				title: track.title,
+				keepCurrentPlaying: !!options?.keepCurrentPlaying,
+				hidden: document.hidden
+			});
 			if (!audioElement) {
 				console.error('[Player] Audio element not set');
 				return;
@@ -728,6 +852,8 @@ function createPlayerStore() {
 			const playToken = ++latestPlayToken;
 			// ...and any pre-resolved or in-flight next-track preparation.
 			preparingToken++;
+			prepareAbort?.abort();
+			prepareAbort = null;
 			clearPreparedNext();
 			prepareAttemptedFor = null;
 
@@ -745,6 +871,7 @@ function createPlayerStore() {
 			// overwriting state.currentTime with the old track's position.
 			if (!options?.keepCurrentPlaying) {
 				try {
+					appPauseRequested = true;
 					audioElement.pause();
 					audioElement.removeAttribute('src');
 					audioElement.load();
@@ -774,6 +901,7 @@ function createPlayerStore() {
 
 		// Resume playback
 		resume() {
+			diag('resume() called', { hidden: document.hidden });
 			if (!audioElement) return;
 
 			// A restored track whose source could not be set up front (WebDAV
@@ -794,6 +922,8 @@ function createPlayerStore() {
 		// Pause playback
 		pause() {
 			if (!audioElement) return;
+			appPauseRequested = true;
+			diag('pause() called by app');
 			audioElement.pause();
 		},
 
@@ -939,6 +1069,7 @@ function createPlayerStore() {
 			if (audioElement) {
 				allowPositionRestore = true;
 				try {
+					appPauseRequested = true;
 					audioElement.pause();
 					audioElement.removeAttribute('src');
 				} catch {

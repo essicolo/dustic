@@ -66,6 +66,24 @@ describe('alternateStreamUrls', () => {
 		expect(alts.some((u) => u.includes('flac') || u.includes('txt') || u.includes('MACOSX') || u.includes('._'))).toBe(false);
 	});
 
+	it('never offers another piece of the same album', async () => {
+		mockedGetItemMetadata.mockResolvedValue(
+			itemWithFiles([
+				{ name: 'cd1/01 Bolero.mp3', format: 'VBR MP3' },
+				{ name: 'cd1/01 Bolero_64kb.mp3', format: '64Kbps MP3' },
+				{ name: 'cd1/02 Alborada.mp3', format: 'VBR MP3' }
+			]) as any
+		);
+		const alts = await alternateStreamUrls(
+			iaTrack('item#0'),
+			'https://archive.org/serve/item/cd1/01%20Bolero.mp3'
+		);
+		expect(alts).toEqual([
+			'https://archive.org/serve/item/cd1/01 Bolero_64kb.mp3',
+			'https://archive.org/download/item/cd1/01 Bolero_64kb.mp3'
+		]);
+	});
+
 	it('returns [] when metadata fetch fails', async () => {
 		mockedGetItemMetadata.mockRejectedValue(new Error('404'));
 		expect(await alternateStreamUrls(iaTrack('gone#0'), 'https://archive.org/serve/gone/a.mp3')).toEqual([]);

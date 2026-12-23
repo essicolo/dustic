@@ -14,10 +14,30 @@ import { getItemMetadata } from './internetArchive';
 /** Formats every mainstream browser can decode, best-effort order. */
 const BROADLY_PLAYABLE = ['mp3', 'vbr mp3', '128kbps mp3', '64kbps mp3', 'ogg', 'ogg vorbis'];
 
+/** Path of a file inside its item, from a …/serve|download/<item>/<path> URL. */
+function filePath(url: string, itemId: string): string {
+	let path = url;
+	try {
+		path = decodeURIComponent(url);
+	} catch {
+		// a literal % in the name: use it as is
+	}
+	const marker = `/${itemId}/`;
+	const at = path.indexOf(marker);
+	return at === -1 ? path.split('/').pop() || '' : path.slice(at + marker.length);
+}
+
+/** Name shared by every encoding of one recording ("a_64kb.mp3", "a.flac" → "a"). */
+function recordingName(path: string): string {
+	return path.replace(/\.[^./]+$/, '').replace(/_(vbr|\d+kb)$/i, '').toLowerCase();
+}
+
 /**
  * Build the list of stream URLs to try after `failedSrc` fails, for an
  * Internet Archive track. Returns [] for non-IA tracks (FunkWhale/WebDAV/
  * offline blobs have a single source of truth — their proxy/blob URL).
+ * Only other encodings of the same recording qualify: an item is often a whole
+ * album, and its other files are different pieces.
  * Fetches the item's file list on demand; only runs on the failure path.
  */
 export async function alternateStreamUrls(track: Track | null, failedSrc: string): Promise<string[]> {
@@ -36,7 +56,8 @@ export async function alternateStreamUrls(track: Track | null, failedSrc: string
 	}
 
 	// The failed src names the file that didn't work (…/serve/<item>/<file>).
-	const failedFile = decodeURIComponent(failedSrc.split('/').pop() || '');
+	const failedFile = filePath(failedSrc, itemId);
+	const recording = recordingName(failedFile);
 
 	const audioFiles = files
 		.filter((f) => f.name && f.format !== undefined || f.name)
@@ -48,7 +69,7 @@ export async function alternateStreamUrls(track: Track | null, failedSrc: string
 			const ext = base.split('.').pop()?.toLowerCase() || '';
 			return ['mp3', 'ogg', 'flac', 'wav', 'm4a', 'aac', 'opus'].includes(ext);
 		})
-		.filter((name) => name !== failedFile)
+		.filter((name) => name !== failedFile && recordingName(name) === recording)
 		.sort((a, b) => {
 			const rank = (n: string) => {
 				const ext = (n.split('.').pop() || '').toLowerCase();

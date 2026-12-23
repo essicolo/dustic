@@ -3,7 +3,15 @@ import { get } from 'svelte/store';
 import { player } from '$lib/stores/player';
 import { queue } from '$lib/stores/queue';
 import { offlineStorage } from '$lib/services/offlineStorage';
+import { startSilentAudio, stopSilentAudio } from '$lib/services/silentAudio';
+import { alternateStreamUrls } from '$lib/services/streamFallback';
 import type { Track } from '$lib/types';
+
+vi.mock('$lib/services/silentAudio', () => ({
+	startSilentAudio: vi.fn(async () => {}),
+	stopSilentAudio: vi.fn()
+}));
+vi.mock('$lib/services/streamFallback', () => ({ alternateStreamUrls: vi.fn(async () => []) }));
 
 describe('Player Store', () => {
 	let mockAudioElement: HTMLAudioElement;
@@ -342,7 +350,11 @@ describe('Player Store', () => {
 		});
 
 		it('reopens a dry stream at the same position, only while hidden', async () => {
-			vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+			let online = false;
+			vi.stubGlobal('fetch', vi.fn(async () => {
+				if (!online) throw new TypeError('Failed to fetch');
+				return new Response('audio');
+			}));
 			await player.play(mockTrack);
 			Object.defineProperty(mockAudioElement, 'paused', { value: false, configurable: true });
 			Object.defineProperty(mockAudioElement, 'readyState', { value: 2, configurable: true });
@@ -353,16 +365,89 @@ describe('Player Store', () => {
 			const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
 
 			mockAudioElement.dispatchEvent(new Event('waiting'));
-			vi.advanceTimersByTime(8000);
+			await vi.advanceTimersByTimeAsync(8000);
 			expect(load).not.toHaveBeenCalled();
 
 			hidden.mockReturnValue(true);
 			mockAudioElement.dispatchEvent(new Event('waiting'));
-			vi.advanceTimersByTime(8000);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(load).not.toHaveBeenCalled(); // no network: keep what we have
+
+			online = true;
+			await vi.advanceTimersByTimeAsync(16000);
 			expect(load).toHaveBeenCalledTimes(1);
 			expect(mockAudioElement.currentTime).toBe(151.3);
 			expect(mockAudioElement.src).toBe(mockTrack.streamUrl);
 			mockAudioElement.dispatchEvent(new Event('playing')); // clears the retry timer
+		});
+
+		const failWith = (code: number) => {
+			Object.defineProperty(mockAudioElement, 'error', { value: { code }, configurable: true });
+			mockAudioElement.dispatchEvent(new Event('error'));
+		};
+
+		it('holds the track when the network is refused while hidden, then resumes it', async () => {
+			let online = false;
+			vi.stubGlobal('fetch', vi.fn(async () => {
+				if (!online) throw new TypeError('Failed to fetch');
+				return new Response('audio');
+			}));
+			vi.mocked(alternateStreamUrls).mockClear();
+			await player.play(mockTrack);
+			mockAudioElement.currentTime = 42;
+			mockAudioElement.dispatchEvent(new Event('timeupdate'));
+			const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+			const load = vi.mocked(mockAudioElement.load);
+			load.mockClear();
+
+			failWith(4);
+			await new Promise((r) => setTimeout(r, 10));
+			expect(alternateStreamUrls).not.toHaveBeenCalled();
+			expect(load).not.toHaveBeenCalled();
+			expect(get(player).currentTrack?.identifier).toBe(mockTrack.identifier);
+
+			online = true;
+			hidden.mockReturnValue(false);
+			document.dispatchEvent(new Event('visibilitychange'));
+			await new Promise((r) => setTimeout(r, 10));
+			expect(load).toHaveBeenCalledTimes(1);
+			expect(mockAudioElement.src).toBe(mockTrack.streamUrl);
+			expect(mockAudioElement.currentTime).toBe(42);
+		});
+
+		it('tries each alternate format once, then skips to the next track', async () => {
+			vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+			vi.mocked(alternateStreamUrls).mockClear();
+			vi.mocked(alternateStreamUrls).mockResolvedValueOnce(['https://example.com/test.ogg']);
+			await player.play(mockTrack);
+
+			failWith(4);
+			await new Promise((r) => setTimeout(r, 10));
+			expect(mockAudioElement.src).toBe('https://example.com/test.ogg');
+
+			failWith(4);
+			await new Promise((r) => setTimeout(r, 600));
+			expect(alternateStreamUrls).toHaveBeenCalledTimes(1);
+			expect(mockAudioElement.src).toBe(trackB.streamUrl);
+		});
+
+		it('keeps the media session alive across the end of a track, not across a pause', async () => {
+			vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+			await player.play(mockTrack);
+			vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+			vi.mocked(startSilentAudio).mockClear();
+			vi.mocked(stopSilentAudio).mockClear();
+			mockAudioElement.dispatchEvent(new Event('play'));
+			expect(startSilentAudio).toHaveBeenCalled();
+
+			Object.defineProperty(mockAudioElement, 'ended', { value: true, configurable: true });
+			mockAudioElement.dispatchEvent(new Event('pause'));
+			expect(stopSilentAudio).not.toHaveBeenCalled();
+			expect(navigator.mediaSession.playbackState).toBe('playing');
+
+			Object.defineProperty(mockAudioElement, 'ended', { value: false, configurable: true });
+			mockAudioElement.dispatchEvent(new Event('pause'));
+			expect(stopSilentAudio).toHaveBeenCalled();
 		});
 	});
 

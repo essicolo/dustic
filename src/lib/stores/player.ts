@@ -13,6 +13,7 @@ import { notifications } from './notifications';
 import { decodeIdentifier, fetchTrackBlob, findLibrary } from '$lib/services/webdavLibrary';
 import { loadFromStorageSync, getCachedProfile, scheduleAutoSave } from '$lib/services/persistence';
 import { alternateStreamUrls } from '$lib/services/streamFallback';
+import { startSilentAudio, stopSilentAudio } from '$lib/services/silentAudio';
 import { devLog } from '$lib/utils/logger';
 
 export interface PlayerState {
@@ -90,11 +91,20 @@ function createPlayerStore() {
 	const STALL_RECOVERY_MS = 8000;
 	let stallTimer: ReturnType<typeof setTimeout> | null = null;
 	let stallAttempts = 0;
+	// A stream that failed for lack of network, waiting to be reopened.
+	let held: { src: string; position: number } | null = null;
+	let holdTimer: ReturnType<typeof setTimeout> | null = null;
+	let holdAttempts = 0;
+	const HOLD_RETRY_MS = 2000;
+	const MAX_HOLD_ATTEMPTS = 8; // ~8 minutes with the doubling delay
+	// Other encodings of the current track still to try; null = not looked up.
+	let alternates: string[] | null = null;
 	let preparedNext: {
 		track: Track;
 		playUrl: string;
 		blobUrl: string | null;
 		viaAutoplay: boolean;
+		downloading?: boolean;
 	} | null = null;
 	let preparedForCurrent: string | null = null;
 	let prepareAttemptedFor: string | null = null;
@@ -117,13 +127,22 @@ function createPlayerStore() {
 		console.warn('[DIAG]', new Date().toISOString().slice(11, 23), ...args);
 	const diagSrc = (u: string | null | undefined) => (u ? u.slice(-50) : u);
 	let appPauseRequested = false;
-	let diagLifecycleHooked = false;
-	const hookLifecycleDiag = () => {
-		if (diagLifecycleHooked || typeof document === 'undefined') return;
-		diagLifecycleHooked = true;
-		document.addEventListener('visibilitychange', () =>
-			diag('visibilitychange', document.visibilityState)
-		);
+	let lifecycleHooked = false;
+	const hookLifecycle = () => {
+		if (lifecycleHooked || typeof document === 'undefined') return;
+		lifecycleHooked = true;
+		document.addEventListener('visibilitychange', () => {
+			diag('visibilitychange', document.visibilityState);
+			if (document.hidden) {
+				if (audioElement && !audioElement.paused) keepSessionAlive();
+				return;
+			}
+			stopSilentAudio();
+			// Network access is back with the screen: catch up.
+			holdAttempts = 0;
+			void retryHeld();
+			if (preparedNext) void downloadPreparedNext(preparedNext, prepareAbort?.signal);
+		});
 		document.addEventListener('freeze', () => diag('PAGE FREEZE'));
 		document.addEventListener('resume', () => diag('page resume'));
 	};
@@ -323,8 +342,8 @@ function createPlayerStore() {
 		if (!el) return;
 		diag('commitAndPlay', { title: track.title, url: diagSrc(playUrl), hidden: document.hidden });
 		allowPositionRestore = false;
-		clearStallTimer();
-		stallAttempts = 0;
+		clearRecovery();
+		alternates = null;
 		// Any preparation started for the previous track is now stale.
 		preparingToken++;
 		prepareAbort?.abort();
@@ -455,7 +474,8 @@ function createPlayerStore() {
 		prepared: NonNullable<typeof preparedNext>,
 		signal?: AbortSignal
 	): Promise<void> {
-		if (prepared.playUrl.startsWith('blob:')) return;
+		if (prepared.playUrl.startsWith('blob:') || prepared.downloading) return;
+		prepared.downloading = true;
 		try {
 			// Low priority: must not starve the track being listened to.
 			const response = await fetch(prepared.playUrl, { signal, priority: 'low' });
@@ -476,12 +496,51 @@ function createPlayerStore() {
 			diag('prefetch: FAILED, will stream', String(err));
 			// At least warm the start of the file.
 			preloadNextTrack();
+		} finally {
+			prepared.downloading = false;
 		}
 	}
 
-	function clearStallTimer(): void {
+	/** Keep the OS media session active across track changes; see silentAudio. */
+	function keepSessionAlive(): void {
+		startSilentAudio().then(
+			() => diag('silent audio: on'),
+			(err) => diag('silent audio: FAILED', err?.name)
+		);
+	}
+
+	function clearRecovery(): void {
 		if (stallTimer) clearTimeout(stallTimer);
-		stallTimer = null;
+		if (holdTimer) clearTimeout(holdTimer);
+		stallTimer = holdTimer = null;
+		held = null;
+		stallAttempts = holdAttempts = 0;
+	}
+
+	/** Whether the server answers at all, whatever it answers. */
+	async function streamReachable(url: string): Promise<boolean> {
+		try {
+			const response = await fetch(url, {
+				mode: 'no-cors',
+				cache: 'no-store',
+				signal: AbortSignal.timeout(10_000)
+			});
+			void response.body?.cancel().catch(() => {});
+			// Our service worker reports a dead network as 408 or 503.
+			return response.status !== 408 && response.status !== 503;
+		} catch {
+			return false;
+		}
+	}
+
+	function reopenStream(src: string, position: number): void {
+		const el = audioElement;
+		if (!el) return;
+		diag('reopening stream', { t: position.toFixed(1), hidden: document.hidden });
+		el.src = src;
+		el.load();
+		el.currentTime = position;
+		el.play()?.catch((err) => diag('reopening: play() rejected', err?.name));
 	}
 
 	/**
@@ -495,19 +554,72 @@ function createPlayerStore() {
 		const src = el.getAttribute('src');
 		if (!src || src.startsWith('blob:')) return;
 		const position = el.currentTime;
-		stallTimer = setTimeout(() => {
+		const stillDry = () =>
+			document.hidden &&
+			!el.paused &&
+			!el.error &&
+			el.getAttribute('src') === src &&
+			el.currentTime === position &&
+			el.readyState < 3;
+		stallTimer = setTimeout(async () => {
 			stallTimer = null;
-			if (!document.hidden || el.paused || el.getAttribute('src') !== src) return;
-			if (el.currentTime !== position || el.readyState >= 3) return;
+			if (!stillDry()) return;
 			stallAttempts++;
-			diag('stall recovery: reopening stream', { t: position.toFixed(1), attempt: stallAttempts });
-			el.src = src;
-			el.load();
-			el.currentTime = position;
-			el.play().catch((err) => diag('stall recovery: play() rejected', err?.name));
-			// Reopening may itself hang without a new 'waiting' event.
+			// Without network, reopening would only turn the stall into an error.
+			const reachable = await streamReachable(src);
+			if (!stillDry()) return;
+			diag('stall recovery', { attempt: stallAttempts, reachable });
+			if (reachable) reopenStream(src, position);
 			scheduleStallRecovery();
 		}, STALL_RECOVERY_MS * 2 ** Math.min(stallAttempts, 4));
+	}
+
+	/** Wait for the network, then resume the failed stream where it was. */
+	function holdForNetwork(src: string): void {
+		held = { src, position: get({ subscribe }).currentTime };
+		diag('no network: holding track', { t: held.position.toFixed(1) });
+		scheduleHeldRetry();
+	}
+
+	function scheduleHeldRetry(): void {
+		if (holdTimer) clearTimeout(holdTimer);
+		holdTimer = setTimeout(() => void retryHeld(), HOLD_RETRY_MS * 2 ** holdAttempts);
+	}
+
+	async function retryHeld(): Promise<void> {
+		const current = held;
+		if (!current) return;
+		if (holdTimer) clearTimeout(holdTimer);
+		holdTimer = null;
+		const reachable = await streamReachable(current.src);
+		if (held !== current || audioElement?.getAttribute('src') !== current.src) return;
+		if (reachable) {
+			held = null;
+			reopenStream(current.src, current.position);
+		} else if (++holdAttempts < MAX_HOLD_ATTEMPTS) {
+			scheduleHeldRetry();
+		} else {
+			// Give up for now; waking the screen tries again.
+			diag('no network: giving up until the page is visible');
+			stopSilentAudio();
+			setPlaybackState('paused');
+			if (!document.hidden) notifications.error('errors.trackWillNotPlay');
+		}
+	}
+
+	/**
+	 * Tell the OS where we are in the track. Chrome cannot work it out by
+	 * itself while the silent player is running too.
+	 */
+	function updatePositionState(): void {
+		const el = audioElement;
+		if (!el || !('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+		if (!isFinite(el.duration) || el.duration <= 0) return;
+		navigator.mediaSession.setPositionState({
+			duration: el.duration,
+			position: Math.min(el.currentTime, el.duration),
+			playbackRate: el.playbackRate || 1
+		});
 	}
 
 	/**
@@ -714,12 +826,15 @@ function createPlayerStore() {
 				// Re-applying it here restores the setting as playback restarts.
 				element.volume = get({ subscribe }).volume;
 				update((state) => ({ ...state, isPlaying: true }));
+				if (document.hidden) keepSessionAlive();
 			});
+
+			element.addEventListener('seeked', updatePositionState);
 
 			element.addEventListener('playing', () => {
 				diag('event: playing', { t: element.currentTime.toFixed(1) });
-				clearStallTimer();
-				stallAttempts = 0;
+				clearRecovery();
+				updatePositionState();
 				// Same re-assert as 'play', timed for when audio actually
 				// starts rendering — the output stream is recreated around
 				// this moment after an idle suspend.
@@ -734,8 +849,12 @@ function createPlayerStore() {
 					mediaSessionState: 'mediaSession' in navigator ? navigator.mediaSession.playbackState : 'n/a',
 					src: diagSrc(element.currentSrc)
 				});
-				setPlaybackState('paused');
 				update((state) => ({ ...state, isPlaying: false }));
+				// Reaching the end also fires 'pause', but the next track is
+				// about to start: the media session must not go idle.
+				if (element.ended) return;
+				setPlaybackState('paused');
+				stopSilentAudio();
 			});
 
 			element.addEventListener('timeupdate', () => {
@@ -791,9 +910,35 @@ function createPlayerStore() {
 				}
 			});
 
-			element.addEventListener('error', (e) => {
-				const error = element.error;
-				console.error('[Player] Audio error:', error?.code, error?.message);
+			// The track itself cannot be played: move on, but stop after
+			// MAX_CONSECUTIVE_ERRORS.
+			const skipUnplayable = () => {
+				consecutiveErrors++;
+				if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
+					devLog(`[Player] Skipping unplayable track (${consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})...`);
+					// Otherwise the track simply does not play and something
+					// unrelated starts, with no way to tell why.
+					notifications.error('errors.trackWillNotPlay');
+					const playToken = latestPlayToken;
+					setTimeout(() => {
+						if (playToken !== latestPlayToken) return; // the user picked something
+						// autoplayNext uses the last successful track as basis, NOT
+						// the failed one (which would search for the wrong artist).
+						if (queue.getNextTrack()) void this.next();
+						else void this.autoplayNext();
+					}, 500);
+				} else {
+					console.warn('[Player] Too many consecutive errors, stopping playback');
+					notifications.error('errors.playbackStopped');
+					consecutiveErrors = 0;
+					stopSilentAudio();
+					setPlaybackState('paused');
+				}
+			};
+
+			element.addEventListener('error', async () => {
+				const code = element.error?.code;
+				console.error('[Player] Audio error:', code, element.error?.message);
 				update((state) => ({ ...state, isLoading: false, isPlaying: false }));
 
 				// Not every media error means the track is broken. MEDIA_ERR_ABORTED
@@ -801,51 +946,49 @@ function createPlayerStore() {
 				// commitAndPlay itself does when switching tracks — and must never
 				// count toward the skip logic, or a fast double-click on two cards
 				// would skip the second track unplayed.
-				if (error?.code === 1) return;
+				if (code !== 2 && code !== 4) return;
+				// A track merely restored at startup must not start anything.
+				if (allowPositionRestore) return;
+
+				const src = element.getAttribute('src') ?? '';
+				const track = get({ subscribe }).currentTrack;
+				const superseded = () => element.getAttribute('src') !== src || !element.error;
+
+				// Chrome reports a refused connection as a format error too. With
+				// the screen off that is the likely cause, and the track is fine:
+				// keep it and its position rather than trying other files.
+				if (document.hidden && src && !src.startsWith('blob:')) {
+					const reachable = await streamReachable(src);
+					if (superseded()) return;
+					if (!reachable) {
+						holdForNetwork(src);
+						return;
+					}
+				}
 
 				// MEDIA_ERR_SRC_NOT_SUPPORTED (4): the chosen file's format is not
 				// decodable (or the URL 404s). IA items usually ship the same track
-				// in several formats; try the next candidate before declaring the
-				// track dead. No alternative left → fall through to the skip logic.
-				if (error?.code === 4) {
-					const state = get({ subscribe });
-					const failedSrc = element.currentSrc || '';
-					// A prefetched track plays from a blob: look for alternates
-					// of the remote file it was downloaded from.
-					const failedFile =
-						failedSrc === currentBlobUrl ? state.currentTrack?.streamUrl || failedSrc : failedSrc;
-					// The fallback list is small and the metadata fetch is cached,
-					// so fire-and-forget is fine; the handler itself stays sync.
-					alternateStreamUrls(state.currentTrack, failedFile).then((alts) => {
-						if (alts.length === 0) return;
-						// The error may belong to a src that has since been replaced.
-						if (element.currentSrc && element.currentSrc !== failedSrc) return;
-						devLog(`[Player] Trying alternate format (${alts.length} candidates) for`, state.currentTrack?.identifier);
-						element.src = alts[0];
+				// in several formats; try each of them once before declaring the
+				// track dead.
+				if (code === 4) {
+					if (!alternates) {
+						// A prefetched track plays from a blob: look for alternates
+						// of the remote file it was downloaded from.
+						const failedFile = src === currentBlobUrl ? track?.streamUrl || src : src;
+						const found = await alternateStreamUrls(track, failedFile);
+						if (superseded()) return;
+						alternates = found;
+					}
+					const next = alternates.shift();
+					if (next) {
+						devLog('[Player] Trying alternate format for', track?.identifier);
+						element.src = next;
 						element.load();
-						const p = element.play();
-						if (p) p.catch(() => {});
-					});
-					return; // resolved async above; never fall through to skip logic for code 4
-				}
-
-				// Auto-skip on playback errors, but stop after MAX_CONSECUTIVE_ERRORS
-				if (error?.code === 4 || error?.code === 2) {
-					consecutiveErrors++;
-					if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
-						devLog(`[Player] Skipping unplayable track (${consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})...`);
-						// Otherwise the track simply does not play and something
-						// unrelated starts, with no way to tell why.
-						notifications.error('errors.trackWillNotPlay');
-						// Use autoplayNext with last successful track as basis,
-						// NOT the failed track (which would search for the wrong artist)
-						setTimeout(() => this.autoplayNext(), 500);
-					} else {
-						console.warn('[Player] Too many consecutive errors, stopping playback');
-						notifications.error('errors.playbackStopped');
-						consecutiveErrors = 0;
+						element.play()?.catch(() => {});
+						return;
 					}
 				}
+				skipUnplayable();
 			});
 
 			element.addEventListener('loadeddata', () => {
@@ -881,7 +1024,7 @@ function createPlayerStore() {
 				diag('event: stalled', { t: element.currentTime.toFixed(1) });
 				scheduleStallRecovery();
 			});
-			hookLifecycleDiag();
+			hookLifecycle();
 
 			// Lock-screen / notification controls. Registered once per element
 			// rather than per track: the handlers read the current state when
@@ -948,6 +1091,7 @@ function createPlayerStore() {
 			prepareAbort = null;
 			clearPreparedNext();
 			prepareAttemptedFor = null;
+			clearRecovery();
 
 			// Stop the previous track immediately: picking a track means
 			// hearing that track now, like any mainstream player. The one
@@ -986,6 +1130,7 @@ function createPlayerStore() {
 				// phantom track that subsequent actions (download, share,
 				// favorite) act on.
 				update((state) => ({ ...state, isLoading: false }));
+				if (audioElement.paused) stopSilentAudio();
 				return;
 			}
 			commitAndPlay(resolved.track, resolved.playUrl, resolved.blobUrl);
@@ -1016,6 +1161,9 @@ function createPlayerStore() {
 			if (!audioElement) return;
 			appPauseRequested = true;
 			diag('pause() called by app');
+			clearRecovery();
+			stopSilentAudio();
+			setPlaybackState('paused');
 			audioElement.pause();
 		},
 
@@ -1113,6 +1261,7 @@ function createPlayerStore() {
 
 			update((s) => ({ ...s, isLoading: false, isPlaying: false }));
 			setPlaybackState('paused');
+			stopSilentAudio();
 		},
 
 		// Skip to previous track

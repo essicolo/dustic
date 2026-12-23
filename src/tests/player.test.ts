@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { player } from '$lib/stores/player';
 import { queue } from '$lib/stores/queue';
@@ -290,6 +290,79 @@ describe('Player Store', () => {
 			expect(mockAudioElement.src).toBe(trackB.streamUrl);
 			expect(get(queue).currentIndex).toBe(1);
 			getOffline.mockRestore();
+		});
+	});
+
+	describe('Next-track download (Android screen-off)', () => {
+		let trackB: Track;
+		beforeEach(() => {
+			queue.clear();
+			vi.spyOn(offlineStorage, 'getOfflineTrack').mockResolvedValue(null);
+			trackB = {
+				...mockTrack,
+				identifier: 'test-item#track-b.mp3',
+				title: 'Track B',
+				streamUrl: 'https://example.com/b.mp3'
+			};
+			queue.setQueue([mockTrack, trackB], 0);
+		});
+		afterEach(() => {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+			vi.restoreAllMocks();
+		});
+
+		it('plays the next track from a local blob once downloaded, keeping its remote streamUrl', async () => {
+			vi.stubGlobal('fetch', vi.fn(async () => new Response('audio', { headers: { 'content-type': 'audio/mpeg' } })));
+			vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:next');
+			await player.play(mockTrack);
+			await new Promise((r) => setTimeout(r, 20));
+
+			mockAudioElement.dispatchEvent(new Event('ended'));
+			expect(mockAudioElement.src).toBe('blob:next');
+			expect(get(player).currentTrack?.streamUrl).toBe(trackB.streamUrl);
+		});
+
+		it('streams the next track without waiting when its download is unfinished', async () => {
+			vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+			await player.play(mockTrack);
+			await new Promise((r) => setTimeout(r, 20));
+
+			mockAudioElement.dispatchEvent(new Event('ended'));
+			expect(mockAudioElement.src).toBe(trackB.streamUrl);
+		});
+
+		it('streams the next track when the download fails', async () => {
+			vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 503 })));
+			await player.play(mockTrack);
+			await new Promise((r) => setTimeout(r, 20));
+
+			mockAudioElement.dispatchEvent(new Event('ended'));
+			expect(mockAudioElement.src).toBe(trackB.streamUrl);
+		});
+
+		it('reopens a dry stream at the same position, only while hidden', async () => {
+			vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+			await player.play(mockTrack);
+			Object.defineProperty(mockAudioElement, 'paused', { value: false, configurable: true });
+			Object.defineProperty(mockAudioElement, 'readyState', { value: 2, configurable: true });
+			mockAudioElement.currentTime = 151.3;
+			const load = vi.mocked(mockAudioElement.load);
+			load.mockClear();
+			vi.useFakeTimers();
+			const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+
+			mockAudioElement.dispatchEvent(new Event('waiting'));
+			vi.advanceTimersByTime(8000);
+			expect(load).not.toHaveBeenCalled();
+
+			hidden.mockReturnValue(true);
+			mockAudioElement.dispatchEvent(new Event('waiting'));
+			vi.advanceTimersByTime(8000);
+			expect(load).toHaveBeenCalledTimes(1);
+			expect(mockAudioElement.currentTime).toBe(151.3);
+			expect(mockAudioElement.src).toBe(mockTrack.streamUrl);
+			mockAudioElement.dispatchEvent(new Event('playing')); // clears the retry timer
 		});
 	});
 

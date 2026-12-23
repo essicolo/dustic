@@ -80,7 +80,16 @@ function createPlayerStore() {
 	// track boundaries (the next track played only its buffered beginning).
 	// Resolving the next track's playable URL ahead of time (near the end
 	// of the current one) lets the transition happen in a single task.
-	const PREPARE_AHEAD_SECONDS = 10;
+	// A minute, not a few seconds: the backstop also has to leave time to
+	// download the track (see downloadPreparedNext).
+	const PREPARE_AHEAD_SECONDS = 60;
+	// Larger files (hour-long WAV/FLAC sets) are streamed rather than held.
+	const MAX_PREFETCH_BYTES = 150 * 1024 * 1024;
+	// Delay before reopening a stream that ran dry with the screen off;
+	// doubles on each consecutive attempt.
+	const STALL_RECOVERY_MS = 8000;
+	let stallTimer: ReturnType<typeof setTimeout> | null = null;
+	let stallAttempts = 0;
 	let preparedNext: {
 		track: Track;
 		playUrl: string;
@@ -314,6 +323,8 @@ function createPlayerStore() {
 		if (!el) return;
 		diag('commitAndPlay', { title: track.title, url: diagSrc(playUrl), hidden: document.hidden });
 		allowPositionRestore = false;
+		clearStallTimer();
+		stallAttempts = 0;
 		// Any preparation started for the previous track is now stale.
 		preparingToken++;
 		prepareAbort?.abort();
@@ -369,13 +380,9 @@ function createPlayerStore() {
 			});
 		}
 
-		// Preload the next queue track in a detached element so the bytes
-		// are already in flight when this track ends — the gap between
-		// tracks drops from a network round trip to near zero.
-		preloadNextTrack();
-		// Start resolving the next track now, not near the end: WebDAV
-		// blob fetches take seconds and the gap must not still be open
-		// when this track ends (see earlyPrepareNext).
+		// Start resolving and downloading the next track now, not near the
+		// end: it must be complete when this track ends (see
+		// earlyPrepareNext and downloadPreparedNext).
 		earlyPrepareNext();
 	}
 
@@ -431,13 +438,78 @@ function createPlayerStore() {
 			viaAutoplay
 		};
 		preparedForCurrent = current.identifier;
+		// Not awaited: the stream URL is usable right away, and 'ended' must
+		// never wait for a whole file.
+		void downloadPreparedNext(preparedNext, signal);
 	}
 
 	/**
-	 * Kick off next-track preparation when the current track approaches
-	 * its end. Called from 'timeupdate'; runs at most once per playing
-	 * track (successfully or not).
+	 * Download the prepared track in full and swap its stream URL for a
+	 * local blob. With the screen off, Chrome on Android plays what a remote
+	 * stream has buffered (~2.5 minutes) and then does not fetch the rest
+	 * until the page is visible again, so a track started in the background
+	 * went silent partway. A blob needs no network at all once playing.
+	 * Best-effort: on failure the stream URL stays in place.
 	 */
+	async function downloadPreparedNext(
+		prepared: NonNullable<typeof preparedNext>,
+		signal?: AbortSignal
+	): Promise<void> {
+		if (prepared.playUrl.startsWith('blob:')) return;
+		try {
+			// Low priority: must not starve the track being listened to.
+			const response = await fetch(prepared.playUrl, { signal, priority: 'low' });
+			const type = response.headers.get('content-type') ?? '';
+			const size = Number(response.headers.get('content-length') ?? 0);
+			if (!response.ok || type.startsWith('text/') || size > MAX_PREFETCH_BYTES) {
+				void response.body?.cancel().catch(() => {});
+				throw new Error(`not prefetchable (${response.status}, ${type}, ${size} bytes)`);
+			}
+			const blob = await response.blob();
+			// Consumed or superseded while downloading.
+			if (signal?.aborted || preparedNext !== prepared) return;
+			prepared.blobUrl = URL.createObjectURL(blob);
+			prepared.playUrl = prepared.blobUrl;
+			diag('prefetch: complete', { next: prepared.track.title, bytes: blob.size, hidden: document.hidden });
+		} catch (err) {
+			if (signal?.aborted || preparedNext !== prepared) return;
+			diag('prefetch: FAILED, will stream', String(err));
+			// At least warm the start of the file.
+			preloadNextTrack();
+		}
+	}
+
+	function clearStallTimer(): void {
+		if (stallTimer) clearTimeout(stallTimer);
+		stallTimer = null;
+	}
+
+	/**
+	 * Safety net for tracks that do play from a remote stream: when one runs
+	 * dry with the screen off and stays dry, reopen it at the same position
+	 * instead of staying silent until the user wakes the phone.
+	 */
+	function scheduleStallRecovery(): void {
+		const el = audioElement;
+		if (!el || stallTimer || !document.hidden || el.paused) return;
+		const src = el.getAttribute('src');
+		if (!src || src.startsWith('blob:')) return;
+		const position = el.currentTime;
+		stallTimer = setTimeout(() => {
+			stallTimer = null;
+			if (!document.hidden || el.paused || el.getAttribute('src') !== src) return;
+			if (el.currentTime !== position || el.readyState >= 3) return;
+			stallAttempts++;
+			diag('stall recovery: reopening stream', { t: position.toFixed(1), attempt: stallAttempts });
+			el.src = src;
+			el.load();
+			el.currentTime = position;
+			el.play().catch((err) => diag('stall recovery: play() rejected', err?.name));
+			// Reopening may itself hang without a new 'waiting' event.
+			scheduleStallRecovery();
+		}, STALL_RECOVERY_MS * 2 ** Math.min(stallAttempts, 4));
+	}
+
 	/**
 	 * Start preparing the next track (see prepareNextTrack). Shared by the
 	 * early kick-off at track start and the timeupdate backstop. Any
@@ -492,6 +564,11 @@ function createPlayerStore() {
 		const state = get({ subscribe });
 		if (!state.isPlaying || state.repeat === 'one' || !state.currentTrack) return;
 		if (prepareInFlight) return;
+		if (preparedNext && !preparedMatches(preparedNext)) {
+			// The queue changed since: prepare the track that will really play.
+			clearPreparedNext();
+			prepareAttemptedFor = null;
+		}
 		if (preparedNext && preparedForCurrent === state.currentTrack.identifier) return;
 		if (
 			prepareAttemptedFor === state.currentTrack.identifier &&
@@ -500,6 +577,14 @@ function createPlayerStore() {
 			return;
 		}
 		startPrepare();
+	}
+
+	/** Whether the prepared track is still the one that would play next. */
+	function preparedMatches(prepared: NonNullable<typeof preparedNext>): boolean {
+		const upcoming = peekUpcoming();
+		return prepared.viaAutoplay
+			? upcoming.kind === 'autoplay'
+			: upcoming.track?.identifier === prepared.track.identifier;
 	}
 
 	/**
@@ -511,10 +596,9 @@ function createPlayerStore() {
 		const prepared = preparedNext;
 		if (!prepared || !audioElement) return false;
 		const upcoming = peekUpcoming();
-		const matches = prepared.viaAutoplay
-			? upcoming.kind === 'autoplay'
-			: upcoming.track?.identifier === prepared.track.identifier;
+		const matches = preparedMatches(prepared);
 		diag('tryApplyPreparedNext', {
+			downloaded: prepared.playUrl.startsWith('blob:'),
 			prepared: prepared.track.title,
 			upcomingKind: upcoming.kind,
 			upcoming: upcoming.track?.title ?? null,
@@ -634,6 +718,8 @@ function createPlayerStore() {
 
 			element.addEventListener('playing', () => {
 				diag('event: playing', { t: element.currentTime.toFixed(1) });
+				clearStallTimer();
+				stallAttempts = 0;
 				// Same re-assert as 'play', timed for when audio actually
 				// starts rendering — the output stream is recreated around
 				// this moment after an idle suspend.
@@ -724,9 +810,13 @@ function createPlayerStore() {
 				if (error?.code === 4) {
 					const state = get({ subscribe });
 					const failedSrc = element.currentSrc || '';
+					// A prefetched track plays from a blob: look for alternates
+					// of the remote file it was downloaded from.
+					const failedFile =
+						failedSrc === currentBlobUrl ? state.currentTrack?.streamUrl || failedSrc : failedSrc;
 					// The fallback list is small and the metadata fetch is cached,
 					// so fire-and-forget is fine; the handler itself stays sync.
-					alternateStreamUrls(state.currentTrack, failedSrc).then((alts) => {
+					alternateStreamUrls(state.currentTrack, failedFile).then((alts) => {
 						if (alts.length === 0) return;
 						// The error may belong to a src that has since been replaced.
 						if (element.currentSrc && element.currentSrc !== failedSrc) return;
@@ -783,12 +873,14 @@ function createPlayerStore() {
 				allowPositionRestore = false;
 			});
 
-			element.addEventListener('waiting', () =>
-				diag('event: waiting (buffer underrun)', { t: element.currentTime.toFixed(1) })
-			);
-			element.addEventListener('stalled', () =>
-				diag('event: stalled', { t: element.currentTime.toFixed(1) })
-			);
+			element.addEventListener('waiting', () => {
+				diag('event: waiting (buffer underrun)', { t: element.currentTime.toFixed(1) });
+				scheduleStallRecovery();
+			});
+			element.addEventListener('stalled', () => {
+				diag('event: stalled', { t: element.currentTime.toFixed(1) });
+				scheduleStallRecovery();
+			});
 			hookLifecycleDiag();
 
 			// Lock-screen / notification controls. Registered once per element

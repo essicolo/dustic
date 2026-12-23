@@ -119,20 +119,11 @@ function createPlayerStore() {
 	let lastPrepareAttempt = 0;
 	let prepareAbort: AbortController | null = null;
 
-	// TEMP-DIAG: always-on diagnostics for on-device debugging of the
-	// Android background-playback stop at track boundaries. Visible in the
-	// eruda console (?debug=1) and chrome://inspect. Remove before merging
-	// the real fix.
-	const diag = (...args: unknown[]) =>
-		console.warn('[DIAG]', new Date().toISOString().slice(11, 23), ...args);
-	const diagSrc = (u: string | null | undefined) => (u ? u.slice(-50) : u);
-	let appPauseRequested = false;
 	let lifecycleHooked = false;
 	const hookLifecycle = () => {
 		if (lifecycleHooked || typeof document === 'undefined') return;
 		lifecycleHooked = true;
 		document.addEventListener('visibilitychange', () => {
-			diag('visibilitychange', document.visibilityState);
 			if (document.hidden) {
 				if (audioElement && !audioElement.paused) keepSessionAlive();
 				return;
@@ -143,8 +134,6 @@ function createPlayerStore() {
 			void retryHeld();
 			if (preparedNext) void downloadPreparedNext(preparedNext, prepareAbort?.signal);
 		});
-		document.addEventListener('freeze', () => diag('PAGE FREEZE'));
-		document.addEventListener('resume', () => diag('page resume'));
 	};
 
 	/**
@@ -340,7 +329,6 @@ function createPlayerStore() {
 	function commitAndPlay(track: Track, playUrl: string, blobUrl: string | null): void {
 		const el = audioElement;
 		if (!el) return;
-		diag('commitAndPlay', { title: track.title, url: diagSrc(playUrl), hidden: document.hidden });
 		allowPositionRestore = false;
 		clearRecovery();
 		alternates = null;
@@ -382,10 +370,6 @@ function createPlayerStore() {
 		el.load();
 		const playPromise = el.play();
 		if (playPromise !== undefined) {
-			playPromise.then(
-				() => diag('play() promise resolved'),
-				(error) => diag('play() promise REJECTED', error?.name, error?.message)
-			);
 			playPromise.catch((error) => {
 				console.error('[Player] Play error:', error.message, error.name);
 				// Browsers block play() outside a user gesture (NotAllowedError)
@@ -415,7 +399,6 @@ function createPlayerStore() {
 		const state = get({ subscribe });
 		const current = state.currentTrack;
 		if (!current) return;
-		diag('prepare: start', { for: current.title, hidden: document.hidden });
 		const isStale = () => token !== preparingToken;
 
 		const upcoming = peekUpcoming();
@@ -441,7 +424,6 @@ function createPlayerStore() {
 		if (!candidate) return;
 
 		const resolved = await resolvePlayUrl(candidate, isStale, signal);
-		diag('prepare: resolution done', { ok: !!resolved, stale: isStale() });
 		if (isStale()) {
 			if (resolved?.blobUrl) URL.revokeObjectURL(resolved.blobUrl);
 			return;
@@ -449,7 +431,6 @@ function createPlayerStore() {
 		if (!resolved) return; // unplayable; the 'ended' fallback will skip it
 
 		clearPreparedNext();
-		diag('prepare: OK', { next: resolved.track.title });
 		preparedNext = {
 			track: resolved.track,
 			playUrl: resolved.playUrl,
@@ -490,10 +471,9 @@ function createPlayerStore() {
 			if (signal?.aborted || preparedNext !== prepared) return;
 			prepared.blobUrl = URL.createObjectURL(blob);
 			prepared.playUrl = prepared.blobUrl;
-			diag('prefetch: complete', { next: prepared.track.title, bytes: blob.size, hidden: document.hidden });
 		} catch (err) {
 			if (signal?.aborted || preparedNext !== prepared) return;
-			diag('prefetch: FAILED, will stream', String(err));
+			devLog('[Player] Prefetch failed, will stream:', err);
 			// At least warm the start of the file.
 			preloadNextTrack();
 		} finally {
@@ -503,10 +483,7 @@ function createPlayerStore() {
 
 	/** Keep the OS media session active across track changes; see silentAudio. */
 	function keepSessionAlive(): void {
-		startSilentAudio().then(
-			() => diag('silent audio: on'),
-			(err) => diag('silent audio: FAILED', err?.name)
-		);
+		startSilentAudio().catch((err) => devLog('[Player] Silent audio failed:', err?.name));
 	}
 
 	function clearRecovery(): void {
@@ -536,11 +513,10 @@ function createPlayerStore() {
 	function reopenStream(src: string, position: number): void {
 		const el = audioElement;
 		if (!el) return;
-		diag('reopening stream', { t: position.toFixed(1), hidden: document.hidden });
 		el.src = src;
 		el.load();
 		el.currentTime = position;
-		el.play()?.catch((err) => diag('reopening: play() rejected', err?.name));
+		el.play()?.catch((err) => devLog('[Player] Reopening failed:', err?.name));
 	}
 
 	/**
@@ -568,7 +544,6 @@ function createPlayerStore() {
 			// Without network, reopening would only turn the stall into an error.
 			const reachable = await streamReachable(src);
 			if (!stillDry()) return;
-			diag('stall recovery', { attempt: stallAttempts, reachable });
 			if (reachable) reopenStream(src, position);
 			scheduleStallRecovery();
 		}, STALL_RECOVERY_MS * 2 ** Math.min(stallAttempts, 4));
@@ -577,7 +552,6 @@ function createPlayerStore() {
 	/** Wait for the network, then resume the failed stream where it was. */
 	function holdForNetwork(src: string): void {
 		held = { src, position: get({ subscribe }).currentTime };
-		diag('no network: holding track', { t: held.position.toFixed(1) });
 		scheduleHeldRetry();
 	}
 
@@ -600,7 +574,6 @@ function createPlayerStore() {
 			scheduleHeldRetry();
 		} else {
 			// Give up for now; waking the screen tries again.
-			diag('no network: giving up until the page is visible');
 			stopSilentAudio();
 			setPlaybackState('paused');
 			if (!document.hidden) notifications.error('errors.trackWillNotPlay');
@@ -709,13 +682,6 @@ function createPlayerStore() {
 		if (!prepared || !audioElement) return false;
 		const upcoming = peekUpcoming();
 		const matches = preparedMatches(prepared);
-		diag('tryApplyPreparedNext', {
-			downloaded: prepared.playUrl.startsWith('blob:'),
-			prepared: prepared.track.title,
-			upcomingKind: upcoming.kind,
-			upcoming: upcoming.track?.title ?? null,
-			matches
-		});
 		if (!matches) {
 			clearPreparedNext();
 			return false;
@@ -733,7 +699,6 @@ function createPlayerStore() {
 			queue.playAt(0);
 		}
 		commitAndPlay(prepared.track, prepared.playUrl, prepared.blobUrl);
-		diag('prepared track applied synchronously');
 		return true;
 	}
 
@@ -798,7 +763,6 @@ function createPlayerStore() {
 			// unlocking future play() calls even outside gesture context.
 			// Pause immediately to prevent any audible playback of a restored track.
 			el.play().catch(() => {});
-			appPauseRequested = true;
 			el.pause();
 		},
 
@@ -817,8 +781,6 @@ function createPlayerStore() {
 
 			element.addEventListener('play', () => {
 				setPlaybackState('playing');
-				appPauseRequested = false;
-				diag('event: play', { t: element.currentTime.toFixed(1), src: diagSrc(element.currentSrc) });
 				// Re-assert the volume from the store: Chrome on Windows can
 				// lose the element's volume setting when it recreates the audio
 				// output stream after a long idle pause, which makes resume
@@ -832,7 +794,6 @@ function createPlayerStore() {
 			element.addEventListener('seeked', updatePositionState);
 
 			element.addEventListener('playing', () => {
-				diag('event: playing', { t: element.currentTime.toFixed(1) });
 				clearRecovery();
 				updatePositionState();
 				// Same re-assert as 'play', timed for when audio actually
@@ -842,13 +803,6 @@ function createPlayerStore() {
 			});
 
 			element.addEventListener('pause', () => {
-				diag('event: pause', {
-					t: element.currentTime.toFixed(1),
-					appInitiated: appPauseRequested,
-					hidden: document.hidden,
-					mediaSessionState: 'mediaSession' in navigator ? navigator.mediaSession.playbackState : 'n/a',
-					src: diagSrc(element.currentSrc)
-				});
 				update((state) => ({ ...state, isPlaying: false }));
 				// Reaching the end also fires 'pause', but the next track is
 				// about to start: the media session must not go idle.
@@ -874,12 +828,6 @@ function createPlayerStore() {
 			});
 
 			element.addEventListener('ended', async () => {
-				diag('event: ended', {
-					prepared: !!preparedNext,
-					prepareInFlight: !!preparePromise,
-					queueNext: !!queue.getNextTrack(),
-					repeat: get({ subscribe }).repeat
-				});
 				if (get({ subscribe }).repeat === 'one') {
 					element.currentTime = 0;
 					element.play();
@@ -1016,14 +964,8 @@ function createPlayerStore() {
 				allowPositionRestore = false;
 			});
 
-			element.addEventListener('waiting', () => {
-				diag('event: waiting (buffer underrun)', { t: element.currentTime.toFixed(1) });
-				scheduleStallRecovery();
-			});
-			element.addEventListener('stalled', () => {
-				diag('event: stalled', { t: element.currentTime.toFixed(1) });
-				scheduleStallRecovery();
-			});
+			element.addEventListener('waiting', scheduleStallRecovery);
+			element.addEventListener('stalled', scheduleStallRecovery);
 			hookLifecycle();
 
 			// Lock-screen / notification controls. Registered once per element
@@ -1066,11 +1008,6 @@ function createPlayerStore() {
 
 		// Play a track
 		async play(track: Track, options?: PlayOptions) {
-			diag('play() called', {
-				title: track.title,
-				keepCurrentPlaying: !!options?.keepCurrentPlaying,
-				hidden: document.hidden
-			});
 			if (!audioElement) {
 				console.error('[Player] Audio element not set');
 				return;
@@ -1107,7 +1044,6 @@ function createPlayerStore() {
 			// overwriting state.currentTime with the old track's position.
 			if (!options?.keepCurrentPlaying) {
 				try {
-					appPauseRequested = true;
 					audioElement.pause();
 					audioElement.removeAttribute('src');
 					audioElement.load();
@@ -1138,7 +1074,6 @@ function createPlayerStore() {
 
 		// Resume playback
 		resume() {
-			diag('resume() called', { hidden: document.hidden });
 			if (!audioElement) return;
 
 			// A restored track whose source could not be set up front (WebDAV
@@ -1159,8 +1094,6 @@ function createPlayerStore() {
 		// Pause playback
 		pause() {
 			if (!audioElement) return;
-			appPauseRequested = true;
-			diag('pause() called by app');
 			clearRecovery();
 			stopSilentAudio();
 			setPlaybackState('paused');
@@ -1310,7 +1243,6 @@ function createPlayerStore() {
 			if (audioElement) {
 				allowPositionRestore = true;
 				try {
-					appPauseRequested = true;
 					audioElement.pause();
 					audioElement.removeAttribute('src');
 				} catch {

@@ -261,16 +261,16 @@
 		},
 		"privacy": {
 			"title": "Confidentialité et données",
-			"intro": "**Aucune collecte de données.** dustic ne collecte, ne transmet ni ne stocke aucune information personnelle sur des serveurs externes. Votre activité d'écoute est entièrement privée.",
-			"introStrong": "Aucune collecte de données.",
-			"introRest": " dustic ne collecte, ne transmet ni ne stocke aucune information personnelle sur des serveurs externes. Votre activité d'écoute est entièrement privée.",
-			"storage": "Toutes vos données (favoris, playlists, historique d'écoute et paramètres) sont stockées localement dans le cache de votre navigateur via localStorage. Concrètement :",
-			"point1": "Vos données ne quittent jamais votre appareil",
-			"point2": "Aucun compte ni connexion requis",
-			"point3": "Votre vie privée est entièrement protégée",
-			"point4": "Les données persistent d'une session à l'autre",
-			"outroStrong": "Conception sans compte :",
-			"outroRest": " Pour garder l'application simple et respectueuse de la vie privée, il n'y a aucune infrastructure infonuagique ni système de compte pour synchroniser les profils entre appareils. Vous pouvez toutefois exporter et importer votre profil avec les boutons dans Paramètres → Profil pour transférer vos données entre appareils."
+			"intro": "**Aucun pistage.** dustic n'a ni compte, ni publicité, ni script de mesure d'audience, et n'enregistre pas ce que vous cherchez, écoutez ou sauvegardez. Comme tout hébergeur, Cloudflare, qui héberge dustic.app, voit les requêtes faites au site et en rapporte le trafic global.",
+			"introStrong": "Aucun pistage.",
+			"introRest": " dustic n'a ni compte, ni publicité, ni script de mesure d'audience, et n'enregistre pas ce que vous cherchez, écoutez ou sauvegardez. Comme tout hébergeur, Cloudflare, qui héberge dustic.app, voit les requêtes faites au site et en rapporte le trafic global.",
+			"storage": "Vos favoris, playlists, historique d'écoute et paramètres sont stockés dans votre navigateur. Ce qui quitte votre appareil :",
+			"point1": "Les recherches et la lecture sur Internet Archive vont à archive.org, et de nombreuses pochettes passent par images.weserv.nl",
+			"point2": "L'audio FunkWhale passe par un proxy sur dustic.app",
+			"point3": "Si vous connectez un dossier WebDAV ou activez la synchronisation WebDAV, ce trafic, identifiants compris, passe par un proxy sur dustic.app",
+			"point4": "Quand une piste n'a pas de pochette, son titre, son artiste et son album peuvent être cherchés sur Deezer, par le même proxy. Les proxys ne conservent pas les requêtes",
+			"outroStrong": "Changer d'appareil :",
+			"outroRest": " aucun compte ne transporte votre profil. Exportez-le et importez-le dans Paramètres → Profil, ou synchronisez-le avec votre propre serveur WebDAV."
 		},
 		"backup": {
 			"title": "Important : sauvegardez votre profil",

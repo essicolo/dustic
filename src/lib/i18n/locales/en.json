@@ -261,16 +261,16 @@
 		},
 		"privacy": {
 			"title": "Privacy & Data Collection",
-			"intro": "**No data collection.** dustic does not collect, transmit, or store any personal information on external servers. Your listening activity is completely private.",
-			"introStrong": "No data collection.",
-			"introRest": " dustic does not collect, transmit, or store any personal information on external servers. Your listening activity is completely private.",
-			"storage": "All your data (favorites, playlists, listening history, and settings) is stored locally in your browser's cache using localStorage. This means:",
-			"point1": "Your data never leaves your device",
-			"point2": "No account or login required",
-			"point3": "Your privacy is fully protected",
-			"point4": "Data persists across browser sessions",
-			"outroStrong": "Account-free design:",
-			"outroRest": " To keep the app simple and privacy-focused, there is no cloud infrastructure or account system to sync profiles between devices. However, you can export and import your profile using the buttons in Settings → Profile Data to transfer your data between devices."
+			"intro": "**No tracking.** dustic has no accounts, no ads and no analytics scripts, and does not record what you search for, play or save. Like any web host, Cloudflare, which hosts dustic.app, sees the requests made to the site and reports overall traffic.",
+			"introStrong": "No tracking.",
+			"introRest": " dustic has no accounts, no ads and no analytics scripts, and does not record what you search for, play or save. Like any web host, Cloudflare, which hosts dustic.app, sees the requests made to the site and reports overall traffic.",
+			"storage": "Your favorites, playlists, listening history and settings are stored in your browser. What leaves your device:",
+			"point1": "Internet Archive searches and playback go to archive.org, and many cover images load through images.weserv.nl",
+			"point2": "FunkWhale audio passes through a proxy on dustic.app",
+			"point3": "If you connect a WebDAV folder or turn on WebDAV sync, that traffic, including your credentials, passes through a proxy on dustic.app",
+			"point4": "When a track has no cover, its title, artist and album may be looked up on Deezer, through the same proxy. The proxies do not store requests",
+			"outroStrong": "Moving between devices:",
+			"outroRest": " there is no account to carry your profile over. Export and import it in Settings → Profile Data, or sync it to your own WebDAV server."
 		},
 		"backup": {
 			"title": "Important: Backup Your Profile",

@@ -1,106 +1,67 @@
-!["screenshot of dustic.app"](static/screenshot01.png)
+![Dustic's home page, with two albums and the player bar](static/screenshot01.png)
 
 # Dustic
 
-*Audio discovery of the weird, the wonderful, and the forgotten.*
+Dustic is a free music player for the [Internet Archive](https://archive.org/), [FunkWhale](https://funkwhale.audio/) servers and your own cloud folders. It runs in the browser at **[dustic.app](https://dustic.app)**, and there is no account to create.
 
-Dustic is a free, open-source music player that streams audio from the [Internet Archive](https://archive.org/) and the [FunkWhale](https://funkwhale.audio/) network, keeping your audio profile yours, without online account, ads, or tracking.
+The Internet Archive holds millions of recordings: live concerts, vinyl rips, field recordings, old radio, audiobooks, podcasts. Its website is built for archiving more than for listening. Dustic adds what a music player has: a queue, playlists, favorites, downloads and playback with the screen off.
 
-**[Try it now on dustic.app](https://dustic.app)**
+To hear something right away, try the [post-rock intro](https://dustic.app/curated/post-rock-intro) or the [Western classic curse](https://dustic.app/curated/classic-curse) playlist. The [Dustic magazine](https://dustic.bearblog.dev/) writes about finds from the archive.
 
-Dustic allows browsing millions of recordings: open music, rare vinyl rips, live bootlegs, field recordings, forgotten albums, audiobooks, podcasts. Everything plays in your browser or as a pinned app on your phone.
+## What it does
 
-## Listen
+- Searches the Internet Archive and any FunkWhale servers you add.
+- Plays audio from your own storage over WebDAV (Koofr, Nextcloud, pCloud and others).
+- Downloads tracks, or whole WebDAV folders, for offline listening.
+- Keeps playing when the queue runs out, following rules you can adjust: same artist, same decade, similar genre, your favorites, random.
+- Installs on a phone or computer as a web app.
 
-Here are a few curated entry points to get a feel for what Dustic sounds like.
+The interface is available in English and French.
 
-- [Post-rock intro](https://dustic.app/curated/post-rock-intro) — Mogwai, GY!BE, Mono and friends
-- [Dustic Magazine](https://dustic.bearblog.dev/) — a monthly zine exploring the archive's hidden corners
+## Your data
 
-## Why Dustic?
+Favorites, playlists, history and settings are stored in your browser. Clearing the browser's data erases them, so export your profile from time to time (it is a JSON file), or sync it to a WebDAV server.
 
-- **No account required.** Open the app. Search. Press play.
-- **Offline playback.** Download tracks to keep listening without a connection.
-- **Your data stays yours.** No cloud profile; export/import your library as a JSON file, or sync across devices with WebDAV.
-- **Installable.** Works as a progressive web app on mobile and desktop.
-- **Rule-based autoplay.** Set up smart queue rules to keep the music flowing.
+Dustic does not track you: there are no accounts, no ads, no analytics scripts and no user database, and nothing you search for, play or save is recorded. Like any web host, Cloudflare sees the requests made to dustic.app and reports overall traffic.
 
-## For developers
+Some requests do pass through other servers:
 
-Dustic is built with SvelteKit, TypeScript, TailwindCSS + DaisyUI, and deploys as a static site (no backend).
+- FunkWhale audio and all WebDAV traffic, including your WebDAV credentials, go through a proxy on dustic.app, because browsers block many of these requests when made directly. The code is in [`src/routes/api`](src/routes/api).
+- Internet Archive searches and audio normally go straight from your browser to archive.org. Downloads fall back to the proxy if the direct request fails.
+- Many cover images are resized by [images.weserv.nl](https://images.weserv.nl/).
+- When a track has no cover, Dustic may look up its title, artist and album on Deezer, through the proxy.
 
-### Local setup
+## Development
+
+Dustic is written in TypeScript with SvelteKit, Tailwind CSS and daisyUI. CI runs on Node 22.
 
 ```bash
 git clone https://github.com/essicolo/dustic.git
 cd dustic
 npm install
 npm run dev
-# → http://localhost:5173
 ```
 
-### Commands
+The app is then at http://localhost:5173.
 
-| Command | Description |
+| Command | What it does |
 |---|---|
-| `npm run dev` | Development server |
+| `npm run check` | Type and Svelte checks |
+| `npm test` | Unit tests |
+| `npm run test:e2e` | Browser tests, with Playwright |
+| `npm run test:archive` | Tests against the live Internet Archive |
 | `npm run build` | Production build |
-| `npm run preview` | Preview production build |
-| `npm run check` | TypeScript and Svelte checks |
-| `npm test` | Run unit tests |
-| `npm run test:watch` | Tests in watch mode |
-| `npm run test:ui` | Tests with browser UI |
 
-See `src/tests/README.md` for testing documentation.
+[`AI_RULES.md`](AI_RULES.md) lists the project's conventions, for people as well as for coding agents.
 
-### Deployment
+The site is hosted on Cloudflare Pages, which deploys `main` and builds a preview for each pull request. To host your own copy, use a platform that runs SvelteKit server routes: without the proxies, FunkWhale audio and WebDAV do not work.
 
-Dustic is designed for GitHub Pages. A GitHub Actions workflow handles automatic deployment on push to `main`.
-
-<details>
-<summary>Manual deployment & custom domain setup</summary>
-
-#### Manual deployment
-
-```bash
-BASE_PATH='/dustic' npm run build
-npm install -D gh-pages
-npx gh-pages -d build
-```
-
-#### Custom domain
-
-1. Add `CNAME` to `static/`:
-```bash
-echo "dustic.app" > static/CNAME
-```
-
-2. Point DNS A records to GitHub Pages IPs (`185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`) or add a CNAME to `yourusername.github.io`.
-
-3. Enable HTTPS in Settings → Pages.
-
-#### SPA routing
-
-The build produces identical `index.html` and `404.html` files. GitHub Pages serves `404.html` for unknown routes, and client-side routing takes over from there.
-
-</details>
-
-### User data
-
-Dustic stores nothing server-side. Favorites, playlists, history and settings live in-browser and can be exported/imported as JSON. WebDAV sync is available for cross-device use.
-
-### Internet Archive API
-
-Search requests go directly from the user's browser to the Internet Archive's public API. No server-side proxying — each user has their own rate limit quota.
-
-### Building another player on the Internet Archive?
-
-[docs/internet-archive](docs/internet-archive) records how the archive actually behaves (search, items, files), with reference cases and real responses you can test against, in any language.
+If you are building your own Internet Archive player, [docs/internet-archive](docs/internet-archive) describes how its search, items and files behave in practice, with test cases usable from any language.
 
 ## Contributing
 
-Contributions welcome. Please [open an issue](https://github.com/essicolo/dustic/issues) first to discuss proposed changes.
+Please [open an issue](https://github.com/essicolo/dustic/issues) before starting on a change, so we can discuss it first.
 
 ## License
 
-GPL-3.0
+[GPL-3.0](LICENSE)
